@@ -1,0 +1,101 @@
+[
+  {
+    "id": "graph-refresh",
+    "builtin": true,
+    "enabled": true,
+    "event": "PostToolUse",
+    "matcher": "Edit|Write|MultiEdit",
+    "condition": "",
+    "command": "node .agent/hooks/post-file-edit.js",
+    "timeout": 300,
+    "statusMessage": "Refreshing Graphify graph..."
+  },
+  {
+    "id": "commit-check",
+    "builtin": true,
+    "enabled": true,
+    "event": "PreToolUse",
+    "matcher": "Bash|PowerShell",
+    "condition": "",
+    "command": "node .agent/hooks/pre-commit-check.js",
+    "timeout": 120,
+    "statusMessage": "Checking compatibility constraints..."
+  },
+  {
+    "id": "inbox-prompt",
+    "builtin": true,
+    "enabled": true,
+    "event": "UserPromptSubmit",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/requests-inbox.js UserPromptSubmit",
+    "timeout": 10,
+    "statusMessage": ""
+  },
+  {
+    "id": "inbox-start",
+    "builtin": true,
+    "enabled": true,
+    "event": "SessionStart",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/requests-inbox.js SessionStart",
+    "timeout": 10,
+    "statusMessage": ""
+  },
+  {
+    "id": "notify-done",
+    "builtin": false,
+    "enabled": true,
+    "event": "Stop",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/notify-done.js",
+    "timeout": 20,
+    "statusMessage": ""
+  },
+  {
+    "id": "companion-prompt",
+    "builtin": true,
+    "enabled": true,
+    "event": "UserPromptSubmit",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/companion-events.js UserPromptSubmit",
+    "timeout": 5,
+    "statusMessage": ""
+  },
+  {
+    "id": "companion-tool",
+    "builtin": true,
+    "enabled": true,
+    "event": "PreToolUse",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/companion-events.js PreToolUse",
+    "timeout": 5,
+    "statusMessage": ""
+  },
+  {
+    "id": "companion-notify",
+    "builtin": true,
+    "enabled": true,
+    "event": "Notification",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/companion-events.js Notification",
+    "timeout": 5,
+    "statusMessage": ""
+  },
+  {
+    "id": "companion-stop",
+    "builtin": true,
+    "enabled": true,
+    "event": "Stop",
+    "matcher": "",
+    "condition": "",
+    "command": "node .agent/hooks/companion-events.js Stop",
+    "timeout": 5,
+    "statusMessage": ""
+  }
+]

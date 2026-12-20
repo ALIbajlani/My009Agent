@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة تحكم الوكيل</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">009</div>
+      <div>
+        <h1>لوحة تحكم الوكيل</h1>
+        <p class="sub" id="agent-sub">جارٍ التحميل…</p>
+      </div>
+    </div>
+    <a href="/dashboard" style="display:block;margin:8px 4px 15px;padding:12px;background:#24385a;color:#e8f2ff;border-radius:10px;text-decoration:none;font-weight:bold">◈ مركز العمليات الجديد ↗</a>
+    <nav id="nav" aria-label="الأقسام"></nav>
+    <div class="aside-foot">
+      <span class="status-dot" aria-hidden="true"></span>الخادم يعمل على هذا الجهاز
+      <code id="root-path"></code>
+    </div>
+  </aside>
+  <main id="main"><p class="muted">جارٍ التحميل…</p></main>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+
+var TABS = [
+  ['overview', 'نظرة عامة'],
+  ['modes', 'الأوضاع'],
+  ['skills', 'المهارات'],
+  ['hooks', 'الخطافات'],
+  ['requests', 'الطلبات'],
+  ['memory', 'الذاكرة'],
+  ['settings', 'الإعدادات'],
+  ['check', 'التحقق']
+];
+
+var SAMPLE = {
+  PreToolUse: { tool_name: 'Bash', tool_input: { command: 'git commit -m "test"' } },
+  PostToolUse: { tool_name: 'Edit', tool_input: { file_path: 'CLAUDE.md', old_string: 'a', new_string: 'b' } },
+  PostToolUseFailure: { tool_name: 'Bash', tool_input: { command: 'false' } },
+  Stop: {},
+  SessionStart: {},
+  UserPromptSubmit: { prompt: 'test' },
+  Notification: { message: 'test' }
+};
+
+var S = null;               // state from the server
+var wanted = location.hash.slice(1);
+var tab = TABS.some(function (t) { return t[0] === wanted; }) ? wanted : 'overview';
+var sel = { mode: null, skill: null, hook: null };
+var drafts = { mode: '', skill: '', hook: null };
+var lastOutput = '';         // last graph rebuild output
+var lastTest = null;         // last hook test result
+var lastCheck = null;        // last check result
+var showNew = { mode: false, skill: false };
+var skillFilter = '';
+var planView = null;         // plan of a project request that is being reviewed
+
+function $(sel) { return document.querySelector(sel); }
+
+function esc(value) {
+  return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function toast(message, kind) {
+  var el = $('#toast');
+  el.textContent = message;
+  el.className = kind || '';
+  el.style.display = 'block';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(function () { el.style.display = 'none'; }, 3500);
+}
+
+function api(method, url, body) {
+  return fetch(url, {
+    method: method,
+    headers: { 'Content-Type': 'application/json', 'X-Agent-UI': '1' },
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function (res) {
+    return res.json().catch(function () { return { error: 'رد غير صالح من الخادم' }; }).then(function (data) {
+      if (!res.ok) { throw new Error(data.error || 'خطأ ' + res.status); }
+      return data;
+    });
+  });
+}
+
+// Runs a change, adopts the returned state, and re-renders.
+function change(method, url, body, doneMessage) {
+  return api(method, url, body).then(function (data) {
+    if (data.state) { S = data.state; }
+    if (doneMessage) { toast(doneMessage, 'ok'); }
+    render();
+    return data;
+  }).catch(function (err) {
+    toast(err.message, 'err');
+  });
+}
+
+function badgeForMode(name) {
+  return name === S.agent.mode ? '<span class="badge">نشط</span>' : '';
+}
+
+function modeTitle(name) {
+  var m = S.modes.filter(function (x) { return x.name === name; })[0];
+  return m ? m.title : name;
+}
+
+// ---------- views ----------
+
+function formField(id, label, control, full) {
+  return '<div class="field' + (full ? ' full' : '') + '"><label for="' + id + '">' + label + '</label>' + control + '</div>';
+}
+
+// The new-project form. Its fields become one brief that the agent builds from.
+function projectForm() {
+  // The agent chooses the stack unless the user has a real preference, and explains the choice in the plan.
+  var stacks = ['يختارها الوكيل (الأنسب للهدف)', 'HTML و CSS و JavaScript', 'React 15 (SPFx في SharePoint)', 'Node.js'];
+  var stackOptions = stacks.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('');
+  var langs = ['عربي وإنجليزي (RTL و LTR)', 'عربي فقط', 'إنجليزي فقط'];
+  var langOptions = langs.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('');
+  return '<section class="card project-card" aria-labelledby="proj-heading">' +
+    '<div class="card-head"><h3 id="proj-heading">ابدأ مشروعاً جديداً</h3></div>' +
+    '<p class="muted">صِف الهدف فقط. يقرر الوكيل التقنية والمستخدمين والمميزات، ويكتب كل قرار مع سببه في الخطة، ثم تراجعها وتوافق عليها قبل البناء.</p>' +
+    '<div class="form-grid">' +
+      formField('proj-title', 'اسم المشروع', '<input id="proj-title" placeholder="مثال: متتبع الطلبات">') +
+      formField('proj-stack', 'التقنية (اختياري)', '<select id="proj-stack">' + stackOptions + '</select>') +
+      formField('proj-goal', 'الهدف: ماذا يفعل المشروع؟', '<textarea id="proj-goal" class="rtl" style="min-height:100px" placeholder="مثال: يعرض للعميل حالة طلبه ويسمح له بإلغائه قبل الشحن"></textarea>', true) +
+      formField('proj-lang', 'اللغات', '<select id="proj-lang">' + langOptions + '</select>') +
+      formField('proj-notes', 'ملاحظات وقيود (اختياري)', '<textarea id="proj-notes" class="rtl" style="min-height:70px" placeholder="مثال: لا تستخدم مكتبات خارجية، وادعم الوضع الداكن"></textarea>', true) +
+    '</div>' +
+    '<div class="notice"><b>سجل التحديثات:</b> يكتب الوكيل صفحة "ما الجديد" داخل الموقع نفسه، فيطّلع عليها العميل بعد كل تحديث دون أن تشرح له شيئاً.</div>' +
+    '<div class="row" style="margin-top:6px"><button class="primary" data-act="project-request">أرسل المشروع للبناء</button>' +
+      '<span class="muted">يصل الطلب إلى الوكيل فوراً إن كانت الجلسة مفتوحة.</span></div>' +
+  '</section>';
+}
+
+function slugify(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+}
+
+// Builds the brief text that the agent reads. Empty fields are left out.
+function projectBrief() {
+  var stack = fieldValue('proj-stack');
+  var agentChooses = stack.indexOf('يختارها الوكيل') === 0;
+  var parts = [
+    'Title: ' + fieldValue('proj-title').trim(),
+    'Goal: ' + fieldValue('proj-goal').trim(),
+    'Stack: ' + (agentChooses
+      ? 'not chosen by the user. Choose the best stack for the goal, and justify it in PLAN.md.'
+      : 'preferred by the user: ' + stack),
+    'Users: decide from the goal, and state the assumption in PLAN.md.',
+    'Features: propose them from the goal, and list them in PLAN.md for approval.',
+    'Client updates: build a "what is new" page inside the project, fed by changelog.json.',
+    'Languages: ' + fieldValue('proj-lang'),
+    fieldValue('proj-notes').trim() ? 'Notes: ' + fieldValue('proj-notes').trim() : ''
+  ];
+  return parts.filter(Boolean).join('\n');
+}
+
+function stat(label, value, hint) {
+  return '<div class="stat"><div class="label">' + esc(label) + '</div>' +
+    '<div class="value">' + value + '</div><div class="hint">' + esc(hint) + '</div></div>';
+}
+
+// How the code map card looks for each freshness level reported by the server.
+var MAP_STATES = {
+  fresh: {
+    pill: 'pill-ok', label: 'محدّثة', button: 'btn-fresh', action: 'محدّثة · إعادة الفحص',
+    note: 'الخريطة تطابق الكود الحالي، فيختار الوكيل الملفات الصحيحة من أول مرة.'
+  },
+  behind: {
+    pill: 'pill-warn', label: 'متأخرة قليلاً', button: 'btn-behind', action: 'تحديث الخريطة',
+    note: 'بعض الملفات تغيّرت بعد آخر تحديث، فقد لا يرى الوكيل العلاقات الجديدة فيها.'
+  },
+  stale: {
+    pill: 'pill-err', label: 'متأخرة كثيراً', button: 'btn-stale', action: 'تحديث الخريطة الآن',
+    note: 'ملفات كثيرة تغيّرت. سيقرأ الوكيل ملفات أكثر مما يلزم ويستهلك توكنز أكثر حتى تُحدَّث.'
+  },
+  missing: {
+    pill: 'pill-err', label: 'غير مبنية', button: 'btn-stale', action: 'بناء الخريطة',
+    note: 'بدون الخريطة يفتح الوكيل الملفات واحداً تلو الآخر ليفهم المشروع.'
+  }
+};
+
+// Arabic counted noun: 1 دقيقة، 2 دقيقتان، 3 إلى 10 دقائق، 11 فما فوق دقيقة.
+function arabicCount(n, one, two, few, many) {
+  if (n === 1) { return one; }
+  if (n === 2) { return two; }
+  if (n >= 3 && n <= 10) { return n + ' ' + few; }
+  return n + ' ' + many;
+}
+
+function timeAgo(iso) {
+  var seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 60) { return 'الآن'; }
+  var minutes = Math.round(seconds / 60);
+  if (minutes < 60) { return 'منذ ' + arabicCount(minutes, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة'); }
+  var hours = Math.round(minutes / 60);
+  if (hours < 24) { return 'منذ ' + arabicCount(hours, 'ساعة', 'ساعتين', 'ساعات', 'ساعة'); }
+  var days = Math.round(hours / 24);
+  return 'منذ ' + arabicCount(days, 'يوم', 'يومين', 'أيام', 'يوماً');
+}
+
+function mapStat(value, label, hint) {
+  return '<div class="map-stat"><b>' + formatCount(value) + '</b><span>' + label + '</span><small>' + hint + '</small></div>';
+}
+
+// The code map card: what Graphify knows about the project, and whether it is behind the code.
+function mapCard(g) {
+  var state = MAP_STATES[g.freshness] || MAP_STATES.missing;
+  var changed = '';
+  if (g.changedFiles > 0 && g.exists) {
+    var more = g.changedFiles - g.changedSample.length;
+    changed = '<div class="map-changed"><span>' + arabicCount(g.changedFiles, 'ملف تغيّر', 'ملفان تغيّرا', 'ملفات تغيّرت', 'ملفاً تغيّر') +
+      ' بعد آخر تحديث:</span><ul>' +
+      g.changedSample.map(function (f) { return '<li><code>' + esc(f) + '</code></li>'; }).join('') +
+      (more > 0 ? '<li class="muted">و' + arabicCount(more, 'ملف آخر', 'ملفان آخران', 'ملفات أخرى', 'ملفاً آخر') + '</li>' : '') +
+      '</ul></div>';
+  }
+  var stats = g.exists
+    ? '<div class="map-stats">' +
+        mapStat(g.nodes, 'العناصر', 'ملفات ودوال وأصناف') +
+        mapStat(g.links, 'العلاقات', 'استدعاء واستيراد بينها') +
+        mapStat(g.codeFiles, 'ملفات الكود', 'في المشروع الآن') +
+      '</div>'
+    : '';
+  var updated = g.exists
+    ? '<span class="muted" title="' + esc(new Date(g.updatedAt).toLocaleString('ar')) + '">آخر تحديث: ' + esc(timeAgo(g.updatedAt)) + '</span>'
+    : '';
+  return '<section class="card map-card map-' + esc(g.freshness || 'missing') + '" aria-labelledby="map-title">' +
+    '<div class="card-head"><div class="map-title"><h3 id="map-title">خريطة الكود <span class="tool-tag">Graphify</span></h3>' +
+      '<p class="muted">يقرأ الوكيل هذه الخريطة قبل أن يفتح الكود، فيعرف أي الملفات تتأثر بالتغيير ويوفّر التوكنز.</p></div>' +
+      '<span class="pill ' + state.pill + '">' + state.label + '</span></div>' +
+    stats +
+    '<div class="map-note">' + esc(state.note) + changed + '</div>' +
+    '<div class="row"><button class="' + state.button + '" data-act="rebuild">' + esc(state.action) + '</button>' + updated + '</div>' +
+    (lastOutput ? '<details class="map-output"><summary>مخرجات آخر تحديث</summary><pre>' + esc(lastOutput) + '</pre></details>' : '') +
+  '</section>';
+}
+
+function viewOverview() {
+  var enabled = S.hooks.filter(function (h) { return h.enabled; }).length;
+  var pending = S.requests.filter(function (r) { return r.status === 'pending'; }).length;
+  return '' +
+    '<h2>نظرة عامة</h2>' +
+    '<p class="muted">حالة الوكيل وما يعمل به الآن.</p>' +
+    '<div class="stats">' +
+      stat('الوضع النشط', esc(modeTitle(S.agent.mode)), 'يُقرأ في بداية كل مهمة') +
+      stat('المهارات', S.skills.length, 'مهارة مسجّلة في الوكيل') +
+      stat('الخطافات المفعّلة', enabled + ' / ' + S.hooks.length, 'تعمل تلقائياً عند أحداث معينة') +
+      stat('الطلبات المعلّقة', pending, pending ? 'تنتظر التنفيذ' : 'لا يوجد ما ينتظر') +
+      (function () {
+        var all = [];
+        S.requests.forEach(function (r) { all = all.concat(r.usage || []); });
+        var t = usageSummary(all);
+        return stat('تكلفة التشغيل', '$' + t.cost.toFixed(2),
+          all.length ? t.cacheShare + '% من المدخلات قُرئت من الكاش' : 'تُسجَّل عند أول تشغيل للمشغّل');
+      })() +
+    '</div>' +
+    '<div class="grid">' +
+      mapCard(S.graph) +
+      '<section class="card" aria-labelledby="launch-title">' +
+        '<div class="card-head"><h3 id="launch-title">تشغيل الوكيل</h3></div>' +
+        '<p class="muted">افتح Claude Code بهذا الأمر ليعمل الوكيل بالإعدادات الحالية.</p>' +
+        '<div class="command"><code>' + esc(S.launchCommand) + '</code>' +
+          '<button class="small" data-act="copy-launch">نسخ</button></div>' +
+        '<dl class="kv" style="margin-top:16px"><dt>النموذج</dt><dd>' + esc(S.agent.model || 'الافتراضي') + '</dd>' +
+        '<dt>المجلد</dt><dd style="font-weight:400"><code>' + esc(S.root) + '</code></dd></dl>' +
+      '</section>' +
+    '</div>' + projectForm();
+}
+
+function viewModes() {
+  var list = S.modes.map(function (m) {
+    return '<div class="card list-item' + (sel.mode === m.name ? ' selected' : '') + '">' +
+      '<div class="row"><b>' + esc(m.title || m.name) + '</b> ' + badgeForMode(m.name) + '<span class="spacer"></span>' +
+      '<button data-act="mode-activate" data-name="' + esc(m.name) + '"' + (m.name === S.agent.mode ? ' disabled' : '') + '>تفعيل</button>' +
+      '<button data-act="mode-view" data-name="' + esc(m.name) + '">عرض</button></div>' +
+      '<small class="muted">' + esc(m.description) + '</small></div>';
+  }).join('');
+
+  var viewer = '';
+  if (sel.mode) {
+    viewer = '<div class="card"><div class="row"><h3>' + esc(sel.mode) + '.md</h3><span class="spacer"></span>' +
+      '<button data-act="mode-request-edit" data-name="' + esc(sel.mode) + '">اطلب تعديله</button>' +
+      '<button data-act="mode-close">إغلاق</button></div>' +
+      '<pre>' + esc(drafts.mode) + '</pre></div>';
+  }
+
+  return '<h2>الأوضاع</h2>' +
+    '<p class="muted">الأوضاع يديرها الوكيل. اكتب ما تريده في الأسفل، وسيُنفّذه الوكيل ويضيفه إلى الإعدادات. تفعيل وضع يتم مباشرة من هنا.</p>' +
+    '<div class="split"><div>' + list + '</div><div>' + viewer + '</div></div>' +
+    '<div class="card" style="margin-top:16px"><h3>طلب وضع جديد أو تعديل</h3>' +
+      '<div class="field"><label>ماذا تريد أن يفعل الوضع؟</label>' +
+      '<textarea id="mode-request-text" class="rtl" style="min-height:110px" placeholder="مثال: وضع للمراجعة فقط، يعرض المخاطر قبل أي توصية"></textarea></div>' +
+      '<div class="row"><button class="primary" data-act="mode-request">إرسال الطلب</button></div></div>';
+}
+
+// Skill creation is a request: the user gives a name and an idea, and the agent writes the skill.
+function newForm() {
+  return '<div class="inline-form"><h3>طلب مهارة جديدة</h3>' +
+    '<p class="muted" style="margin-top:0">اكتب اسماً قصيراً وفكرة المهارة. يكتب الوكيل المهارة بصيغة احترافية ويسجّلها.</p>' +
+    '<div class="field"><label>اسم المهارة (إنجليزي، أحرف صغيرة وشرطات)</label><input id="new-name" dir="ltr" placeholder="invoice-screens"></div>' +
+    '<div class="field"><label>الفكرة: متى تُستخدم، وماذا تفعل؟</label><textarea id="new-desc" class="rtl" style="min-height:90px" placeholder="مثال: عند تصميم صفحات مراجعة الفواتير وتعديلها"></textarea></div>' +
+    '<div class="row"><button class="primary" data-act="create-skill">إرسال الطلب</button></div></div>';
+}
+
+function skillMatches(s) {
+  var q = skillFilter.trim().toLowerCase();
+  if (!q) { return true; }
+  return (s.name + ' ' + s.title + ' ' + s.description).toLowerCase().indexOf(q) !== -1;
+}
+
+function viewSkills() {
+  var editor = '';
+  if (sel.skill) {
+    var meta = S.skills.filter(function (s) { return s.name === sel.skill; })[0] || { path: '' };
+    editor = '<div class="card"><div class="row"><div><h3>' + esc(sel.skill) + '</h3>' +
+      '<div class="muted"><code>' + esc(meta.path) + '</code></div></div><span class="spacer"></span>' +
+      '<button class="primary" data-act="skill-save">حفظ</button>' +
+      '<button class="danger" data-act="skill-delete">حذف</button></div>' +
+      '<textarea id="skill-editor" class="rtl" spellcheck="false">' + esc(drafts.skill) + '</textarea></div>';
+  }
+  return '<h2>المهارات</h2>' +
+    '<p class="muted">كل مهارة ملف تعليمات يتبعه الوكيل لنوع معين من المهام. تُسجَّل تلقائياً في قسم المهارات من CLAUDE.md.</p>' +
+    '<div class="toolbar"><button data-act="toggle-new-skill">' + (showNew.skill ? 'إلغاء' : 'مهارة جديدة') + '</button></div>' +
+    (showNew.skill ? newForm('skill') : '') +
+    '<div class="split"><div>' +
+      '<input id="skill-filter" placeholder="بحث…" value="' + esc(skillFilter) + '" style="margin-bottom:10px">' +
+      '<div id="skill-list"></div></div>' +
+      '<div>' + editor + '</div></div>';
+}
+
+function renderSkillList() {
+  var box = $('#skill-list');
+  if (!box) { return; }
+  box.innerHTML = S.skills.filter(skillMatches).map(function (s) {
+    return '<div class="row" style="flex-wrap:nowrap;margin-bottom:8px">' +
+      '<button class="list-item' + (sel.skill === s.name ? ' selected' : '') + '" style="margin-bottom:0" data-act="skill-open" data-name="' + esc(s.name) + '">' +
+        '<b>' + esc(s.title || s.name) + '</b><small><code>' + esc(s.name) + '</code></small>' +
+        '<small>' + esc(s.description) + '</small></button>' +
+      '<button class="danger" data-act="skill-delete-item" data-name="' + esc(s.name) + '" title="حذف المهارة">حذف</button></div>';
+  }).join('') || '<p class="muted">لا توجد نتائج.</p>';
+}
+
+function hookRow(h) {
+  return '<tr class="' + (sel.hook === h.id ? 'selected' : '') + '">' +
+    '<td><input type="checkbox" data-act="hook-toggle" data-id="' + esc(h.id) + '"' + (h.enabled ? ' checked' : '') + ' style="width:auto"></td>' +
+    '<td>' + esc(h.event) + (h.builtin ? ' <span class="badge">مدمج</span>' : '') + '</td>' +
+    '<td class="cmd">' + esc(h.matcher || '—') + '</td>' +
+    '<td class="cmd">' + esc(h.condition || '—') + '</td>' +
+    '<td class="cmd">' + esc(h.command) + '</td>' +
+    '<td>' + h.timeout + 's</td>' +
+    '<td><div class="row" style="flex-wrap:nowrap"><button data-act="hook-edit" data-id="' + esc(h.id) + '">تحرير</button>' +
+      (h.builtin ? '' : '<button class="danger" data-act="hook-delete-row" data-id="' + esc(h.id) + '">حذف</button>') + '</div></td></tr>';
+}
+
+function formatCount(n) {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+// Totals of recorded runs: tokens in and out, the share read from the cache, cost, and models used.
+function usageSummary(runs) {
+  var t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, models: [] };
+  (runs || []).forEach(function (u) {
+    t.input += u.input || 0;
+    t.output += u.output || 0;
+    t.cacheRead += u.cacheRead || 0;
+    t.cacheWrite += u.cacheWrite || 0;
+    t.cost += u.costUsd || 0;
+    if (u.model && t.models.indexOf(u.model) === -1) { t.models.push(u.model); }
+  });
+  t.prompt = t.input + t.cacheRead + t.cacheWrite;
+  t.cacheShare = t.prompt ? Math.round(t.cacheRead * 100 / t.prompt) : 0;
+  return t;
+}
+
+function usageLine(runs) {
+  if (!runs || !runs.length) { return ''; }
+  var t = usageSummary(runs);
+  return '<div class="muted" style="margin-top:6px">النماذج: <code>' + esc(t.models.join(', ')) + '</code> · ' +
+    'دخلت ' + formatCount(t.prompt) + ' توكن، ' + t.cacheShare + '% منها من الكاش · خرجت ' + formatCount(t.output) +
+    ' · التكلفة $' + t.cost.toFixed(4) + '</div>';
+}
+
+// Finished projects, each with a box for an update request that targets its folder.
+function projectsBlock() {
+  if (!S.projects || !S.projects.length) { return ''; }
+  return '<h3 style="margin-top:8px">المشاريع المنجزة</h3>' +
+    '<p class="muted">اكتب التحديث المطلوب. يُطبَّق على المشروع نفسه في فرع منفصل، ويُضاف إلى سجل التحديثات الذي يراه العميل.</p>' +
+    S.projects.map(function (p, i) {
+      return '<div class="card" style="margin-bottom:10px"><div class="row"><b>' + esc(p.name || p.id) + '</b><span class="spacer"></span><code>' + esc(p.folder) + '</code></div>' +
+        '<div class="field" style="margin:10px 0 8px"><textarea id="upd-' + i + '" class="rtl" style="min-height:80px" placeholder="مثال: أضف صفحة تواصل مع المعرض"></textarea></div>' +
+        '<div class="row"><button class="primary" data-act="req-update" data-index="' + i + '">إرسال التحديث</button></div></div>';
+    }).join('') + '<hr style="border:0;border-top:1px solid var(--line);margin:18px 0">';
+}
+
+function viewRequests() {
+  var kinds = (S.requestKinds || []).map(function (k) {
+    return '<option value="' + esc(k) + '">' + esc(KIND_LABELS[k] || k) + '</option>';
+  }).join('');
+  var list = S.requests.slice().reverse().map(function (r) {
+    var statusLabel = {
+      pending: 'جديد', awaiting_approval: 'بانتظار موافقتك', approved: 'موافق عليه', running: 'قيد البناء',
+      built: 'تم البناء، بانتظار المراجعة', reviewed: 'تمت المراجعة', done: 'مُنفَّذ', rejected: 'مرفوض', failed: 'فشل'
+    }[r.status] || r.status;
+    return '<div class="card" style="margin-bottom:10px"><div class="row">' +
+      '<span class="badge">' + esc(KIND_LABELS[r.kind] || r.kind) + '</span>' +
+      (r.name ? '<code>' + esc(r.name) + '</code>' : '') +
+      '<span class="badge' + (r.status === 'pending' ? ' warn' : ' off') + '">' + esc(statusLabel) + '</span>' +
+      '<span class="muted">' + esc(new Date(r.createdAt).toLocaleString('ar')) + '</span><span class="spacer"></span>' +
+      (r.status === 'pending' ? '<button class="danger" data-act="request-cancel" data-id="' + esc(r.id) + '">إلغاء</button>' : '') +
+      '</div><p style="white-space:pre-wrap;margin:8px 0 0">' + esc(r.text) + '</p>' +
+      (r.folder ? '<div class="muted" style="margin-top:6px">المجلد: <code>' + esc(r.folder) + '</code></div>' : '') +
+      (r.status === 'awaiting_approval' ?
+        '<div class="row" style="margin-top:12px"><button data-act="plan-show" data-id="' + esc(r.id) + '">عرض الخطة</button><span class="spacer"></span>' +
+        '<button class="danger" data-act="req-reject" data-id="' + esc(r.id) + '">رفض</button>' +
+        '<button class="primary" data-act="req-approve" data-id="' + esc(r.id) + '">موافقة وبدء البناء</button></div>' : '') +
+      (r.result ? '<div class="muted" style="margin-top:6px">النتيجة: ' + esc(r.result) + '</div>' : '') +
+      usageLine(r.usage) + '</div>';
+  }).join('');
+  var planBlock = planView ?
+    '<div class="card" style="margin-bottom:16px"><div class="row"><h3>الخطة</h3><span class="spacer"></span>' +
+    '<button data-act="plan-close">إغلاق</button></div><pre>' + esc(planView.content) + '</pre></div>' : '';
+  return '<h2>الطلبات</h2>' + planBlock +
+    '<p class="muted">اكتب الفكرة بلغتك. يبني الوكيل الخطاف أو الوضع أو المهارة، ويسجّله في الإعدادات، ثم تظهر النتيجة هنا.</p>' +
+    '<div class="card" style="margin-bottom:16px"><div class="field"><label>نوع الطلب</label><select id="req-kind">' + kinds + '</select></div>' +
+      '<div class="field"><label>الفكرة</label><textarea id="req-text" class="rtl" style="min-height:120px" placeholder="مثال: خطاف يحذّر عند كتابة ملف يتجاوز 500 سطر"></textarea></div>' +
+      '<div class="row"><button class="primary" data-act="request-create">إرسال الطلب</button></div></div>' +
+    projectsBlock() + (list || '<p class="muted">لا توجد طلبات بعد.</p>');
+}
+
+var KIND_LABELS = { project: 'مشروع', update: 'تحديث', hook: 'خطاف',mode: 'وضع', skill: 'مهارة', other: 'أخرى' };
+
+function viewHooks() {
+  var events = S.events.map(function (e) {
+    return '<option' + (drafts.hook && drafts.hook.event === e ? ' selected' : '') + '>' + e + '</option>';
+  }).join('');
+  var d = drafts.hook;
+  var form = '';
+  if (d) {
+    form = '<div class="card" style="margin-top:14px"><div class="row"><h3>تحرير الخطاف</h3>' +
+      (d.builtin ? '<span class="badge">مدمج</span>' : '') + '<span class="spacer"></span>' +
+      '<button data-act="hook-close">إغلاق</button></div>' +
+      '<div class="split"><div>' +
+        '<div class="field"><label>الحدث</label><select id="h-event">' + events + '</select></div>' +
+        '<div class="field"><label>المطابق (matcher) — مثال: Edit|Write</label><input id="h-matcher" dir="ltr" value="' + esc(d.matcher) + '"></div>' +
+        '<div class="field"><label>الشرط (if) — مثال: Bash(git commit *)</label><input id="h-condition" dir="ltr" value="' + esc(d.condition) + '"></div>' +
+        '<div class="field"><label>الأمر</label><input id="h-command" dir="ltr" value="' + esc(d.command) + '"></div>' +
+        '<div class="field"><label>المهلة بالثواني</label><input id="h-timeout" type="number" min="1" max="600" value="' + esc(d.timeout) + '"></div>' +
+        '<div class="field"><label>رسالة أثناء التشغيل</label><input id="h-status" value="' + esc(d.statusMessage) + '"></div>' +
+        '<label class="checkline"><input id="h-enabled" type="checkbox" style="width:auto"' + (d.enabled ? ' checked' : '') + '> مفعّل</label>' +
+        '<div class="row"><button class="primary" data-act="hook-save">حفظ</button>' +
+          (d.builtin ? '' : '<button class="danger" data-act="hook-delete">حذف</button>') + '</div>' +
+      '</div><div>' +
+        '<label>بيانات الاختبار (JSON يصل إلى الخطاف على stdin)</label>' +
+        '<textarea id="h-payload" spellcheck="false">' + esc(JSON.stringify(SAMPLE[d.event] || {}, null, 2)) + '</textarea>' +
+        '<div class="row" style="margin-top:8px"><button data-act="hook-test">تشغيل الاختبار</button></div>' +
+        (lastTest ? '<div class="muted">رمز الخروج: <b>' + lastTest.exitCode + '</b></div>' +
+          '<pre class="' + (lastTest.exitCode === 0 ? 'pass' : 'fail') + '">' + esc((lastTest.stdout + '\n' + lastTest.stderr).trim() || '(لا مخرجات)') + '</pre>' : '') +
+      '</div></div></div>';
+  }
+
+  return '<h2>الخطافات</h2>' +
+    '<p class="muted">الخطاف أمر يعمل تلقائياً عند حدث معين. كل تغيير هنا يُكتب في <code>.claude/settings.json</code>.</p>' +
+    '<div class="card" style="margin-bottom:16px"><h3>اطلب خطافاً جديداً</h3>' +
+      '<div class="field"><textarea id="hook-request-text" class="rtl" style="min-height:90px" placeholder="مثال: خطاف يمنع حذف ملفات داخل مجلد النسخ الاحتياطي"></textarea></div>' +
+      '<div class="row"><button class="primary" data-act="hook-request">إرسال الطلب</button>' +
+      '<button data-act="tab" data-tab="requests">عرض كل الطلبات</button></div></div>' +
+    '<div class="card"><table><thead><tr><th>مفعّل</th><th>الحدث</th><th>المطابق</th><th>الشرط</th><th>الأمر</th><th>المهلة</th><th></th></tr></thead><tbody>' +
+    S.hooks.map(hookRow).join('') + '</tbody></table></div>' + form;
+}
+
+function viewSettings() {
+  var modes = S.modes.map(function (m) {
+    return '<option value="' + esc(m.name) + '"' + (m.name === S.agent.mode ? ' selected' : '') + '>' + esc(m.title || m.name) + '</option>';
+  }).join('');
+  var models = S.models.map(function (m) {
+    return '<option value="' + esc(m) + '"' + (m === S.agent.model ? ' selected' : '') + '>' + (m || 'الافتراضي (لا تغيير)') + '</option>';
+  }).join('');
+  return '<h2>إعدادات الوكيل</h2>' +
+    '<div class="card" style="max-width:560px">' +
+      '<div class="field"><label>الاسم</label><input id="s-name" value="' + esc(S.agent.name) + '"></div>' +
+      '<div class="field"><label>الوضع الافتراضي</label><select id="s-mode">' + modes + '</select></div>' +
+      '<div class="field"><label>النموذج (يُكتب في settings.json)</label><select id="s-model">' + models + '</select></div>' +
+      '<button class="primary" data-act="agent-save">حفظ الإعدادات</button>' +
+      '<p class="muted" style="margin-top:14px">الأقسام المُدارة في CLAUDE.md (الأوضاع والمهارات والخطافات) تُحدَّث تلقائياً. لا تعدّلها يدوياً، فستُستبدل عند الحفظ التالي.</p>' +
+    '</div>';
+}
+
+function viewCheck() {
+  var result = '';
+  if (lastCheck) {
+    result = '<div class="muted">رمز الخروج: <b>' + lastCheck.exitCode + '</b> (2 يعني وجود أخطاء)</div>' +
+      '<pre class="' + (lastCheck.exitCode === 0 ? 'pass' : 'fail') + '">' + esc(lastCheck.output) + '</pre>';
+  }
+  return '<h2>التحقق من التوافق</h2>' +
+    '<p class="muted">شغّل فاحص التوافق (ES5، React 15، Fabric 5، RTL) على ملفات محددة داخل المشروع. أدخل مساراً في كل سطر.</p>' +
+    '<div class="card" style="max-width:720px"><textarea id="check-files" dir="ltr" style="min-height:120px" spellcheck="false">' +
+      esc('.agent/ui/index.html') + '</textarea>' +
+      '<div class="row" style="margin-top:10px"><button class="primary" data-act="check-run">فحص</button></div>' + result + '</div>';
+}
+
+var MEMORY_KIND_LABELS = { any: 'كل الأعمال' };
+var DECISION_STATES = { active: ['سارية', ''], expired: ['انتهت مدتها', ' off'], revoked: ['ملغاة', ' off'] };
+
+function scopeText(scope) {
+  return esc(MEMORY_KIND_LABELS[scope.kind] || KIND_LABELS[scope.kind] || scope.kind) +
+    (scope.files ? ' · <code dir="ltr">' + esc(scope.files) + '</code>' : '') +
+    (scope.project !== '*' ? ' · <code dir="ltr">' + esc(scope.project) + '</code>' : '');
+}
+
+function viewMemory() {
+  var M = S.memory;
+  var proposals = M.proposals.map(function (p, i) {
+    return '<div class="card" style="margin-bottom:10px"><div class="row"><span class="badge warn">اقتراح</span>' +
+      '<span class="muted">تكرر ' + esc(p.evidence.occurrences) + ' مرات · ' + scopeText(p.scope) + '</span></div>' +
+      '<div class="muted" style="margin-top:8px">السبب: <span dir="auto">' + esc(p.rationale) + '</span></div>' +
+      '<div class="field" style="margin:10px 0 8px"><label for="prop-rule-' + i + '">القاعدة (عدّلها قبل الاعتماد إن أردت)</label>' +
+      '<textarea id="prop-rule-' + i + '" dir="auto" maxlength="240" style="min-height:64px">' + esc(p.rule) + '</textarea></div>' +
+      '<div class="row"><button class="primary" data-act="proposal-approve" data-id="' + esc(p.id) + '" data-index="' + i + '">اعتماد كقاعدة</button>' +
+      '<button data-act="proposal-reject" data-id="' + esc(p.id) + '">رفض</button></div></div>';
+  }).join('');
+  var decisions = M.decisions.map(function (d) {
+    var state = DECISION_STATES[d.state];
+    return '<div class="card" style="margin-bottom:10px"><div class="row">' +
+      '<span class="badge' + state[1] + '">' + state[0] + '</span>' +
+      (d.ineffective ? '<span class="badge warn" title="تكرر الخطأ نفسه بعد اعتماد هذه القاعدة">لم تمنع التكرار</span>' : '') +
+      '<span class="muted">' + scopeText(d.scope) + ' · تنتهي ' + esc(new Date(d.expires_at).toLocaleDateString('ar')) + '</span><span class="spacer"></span>' +
+      (d.state === 'active' ? '<button data-act="decision-revoke" data-id="' + esc(d.id) + '">إلغاء القاعدة</button>' : '') + '</div>' +
+      '<div dir="auto" style="margin-top:8px">' + esc(d.rule) + '</div>' +
+      (d.rationale ? '<div class="muted" dir="auto" style="margin-top:4px">' + esc(d.rationale) + '</div>' : '') + '</div>';
+  }).join('');
+  var lessons = M.lessons.map(function (l) {
+    return '<tr><td>' + esc(l.category) + '</td><td dir="ltr">' + esc(l.files_pattern || '—') + '</td>' +
+      '<td dir="auto">' + esc(l.root_cause) + '</td><td>' + esc(l.occurrences) + '</td>' +
+      '<td>' + esc(new Date(l.last_seen).toLocaleDateString('ar')) + '</td></tr>';
+  }).join('');
+  var kinds = M.kinds.map(function (k) {
+    return '<option value="' + esc(k) + '">' + esc(MEMORY_KIND_LABELS[k] || KIND_LABELS[k] || k) + '</option>';
+  }).join('');
+  return '<h2>الذاكرة</h2>' +
+    '<p class="muted">يسجّل الوكيل ما يتعلمه من المراجعات المرفوضة والفحوص الفاشلة. الدرس المتكرر يصبح اقتراحاً هنا، ولا يعمل به الوكيل إلا بعد اعتمادك. القواعد المعتمدة تُرسل له عند العمل المطابق لنطاقها، خمس قواعد على الأكثر.</p>' +
+    (M.invalid ? '<div class="card" style="margin-bottom:16px"><span class="badge warn">تنبيه</span> ' +
+      'يوجد ' + esc(M.invalid) + ' سطر في ملف القرارات كُتب من خارج هذه اللوحة. تم تجاهله ولا يصل إلى الوكيل.</div>' : '') +
+    '<h3>اقتراحات تنتظر قرارك</h3>' + (proposals || '<p class="muted">لا توجد اقتراحات. يظهر الاقتراح عندما يتكرر الخطأ نفسه مرتين.</p>') +
+    '<h3 style="margin-top:20px">القواعد المعتمدة</h3>' + (decisions || '<p class="muted">لم تعتمد أي قاعدة بعد.</p>') +
+    '<div class="card" style="margin-top:16px;max-width:720px"><h3>أضف قاعدة بنفسك</h3>' +
+      '<div class="field"><label for="dec-rule">القاعدة (سطر واحد، 240 حرفاً على الأكثر)</label><textarea id="dec-rule" dir="auto" maxlength="240" style="min-height:64px" placeholder="مثال: اكتب اختباراً لكل دالة تتعامل مع التواريخ"></textarea></div>' +
+      '<div class="field"><label for="dec-kind">تنطبق على</label><select id="dec-kind">' + kinds + '</select></div>' +
+      '<div class="field"><label for="dec-files">ملفات محددة (اختياري) — مثال: src/**/*.css</label><input id="dec-files" dir="ltr"></div>' +
+      '<div class="field"><label for="dec-days">مدة الصلاحية بالأيام</label><input id="dec-days" type="number" min="1" max="3650" value="90"></div>' +
+      '<div class="field"><label for="dec-why">السبب (اختياري)</label><input id="dec-why" dir="auto" maxlength="500"></div>' +
+      '<div class="row"><button class="primary" data-act="decision-add">اعتماد القاعدة</button></div></div>' +
+    '<h3 style="margin-top:20px">الدروس المسجّلة</h3>' +
+    (lessons ? '<div class="card"><table><thead><tr><th>النوع</th><th>الملفات</th><th>السبب</th><th>التكرار</th><th>آخر مرة</th></tr></thead><tbody>' + lessons + '</tbody></table></div>'
+      : '<p class="muted">لا توجد دروس بعد.</p>');
+}
+
+function render() {
+  if (!S) { return; }
+  $('#agent-sub').textContent = 'الوكيل ' + S.agent.name;
+  $('#root-path').textContent = S.root;
+  $('#nav').innerHTML = TABS.map(function (t) {
+    return '<button data-act="tab" data-tab="' + t[0] + '"' + (tab === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>';
+  }).join('');
+  var views = { overview: viewOverview, modes: viewModes, skills: viewSkills, hooks: viewHooks, requests: viewRequests, memory: viewMemory, settings: viewSettings, check: viewCheck };
+  $('#main').innerHTML = views[tab]();
+  if (tab === 'skills') { renderSkillList(); }
+}
+
+// ---------- actions ----------
+
+function fieldValue(id) {
+  var el = $('#' + id);
+  return el ? el.value : '';
+}
+
+function readHookForm() {
+  return {
+    event: fieldValue('h-event'),
+    matcher: fieldValue('h-matcher'),
+    condition: fieldValue('h-condition'),
+    command: fieldValue('h-command'),
+    timeout: fieldValue('h-timeout'),
+    statusMessage: fieldValue('h-status'),
+    enabled: $('#h-enabled') ? $('#h-enabled').checked : true
+  };
+}
+
+function openSkill(name) {
+  sel.skill = name;
+  api('GET', '/api/skills/' + encodeURIComponent(name)).then(function (d) {
+    drafts.skill = d.content;
+    render();
+  }).catch(function (e) { toast(e.message, 'err'); });
+}
+
+function openMode(name) {
+  sel.mode = name;
+  api('GET', '/api/modes/' + encodeURIComponent(name)).then(function (d) {
+    drafts.mode = d.content;
+    render();
+  }).catch(function (e) { toast(e.message, 'err'); });
+}
+
+function openHook(id) {
+  var h = S.hooks.filter(function (x) { return x.id === id; })[0];
+  if (!h) { return; }
+  sel.hook = id;
+  drafts.hook = JSON.parse(JSON.stringify(h));
+  lastTest = null;
+  render();
+}
+
+// Sends a request to the agent's inbox. The agent builds it later, so nothing changes yet.
+function requestFrom(kind, text, doneMessage, name, folder) {
+  if (!String(text || '').trim()) { toast('اكتب الفكرة أولاً', 'err'); return Promise.resolve(); }
+  return change('POST', '/api/requests', { kind: kind, text: text, name: name || '', folder: folder || '' }, doneMessage);
+}
+
+function newMeta(kind) {
+  return {
+    name: fieldValue('new-name').trim(),
+    title: fieldValue('new-title').trim(),
+    description: fieldValue('new-desc').trim()
+  };
+}
+
+function act(name, el) {
+  switch (name) {
+    case 'tab':
+      tab = el.dataset.tab;
+      render();
+      return;
+    case 'rebuild':
+      el.disabled = true;
+      el.textContent = 'جارٍ تحديث الخريطة…';
+      api('POST', '/api/graph/rebuild').then(function (d) {
+        lastOutput = d.output;
+        toast(d.exitCode === 0 ? 'تم تحديث خريطة الكود' : 'فشل تحديث الخريطة، راجع المخرجات في البطاقة', d.exitCode === 0 ? 'ok' : 'err');
+        return api('GET', '/api/state');
+      }).then(function (state) { S = state; render(); })
+        .catch(function (e) { toast(e.message, 'err'); render(); });
+      return;
+    case 'copy-launch':
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(S.launchCommand).then(function () { toast('تم النسخ', 'ok'); });
+      } else { toast('المتصفح لا يدعم النسخ التلقائي، انسخ النص يدوياً', 'err'); }
+      return;
+
+    case 'mode-activate':
+      change('POST', '/api/agent', { name: S.agent.name, mode: el.dataset.name, model: S.agent.model }, 'تم تفعيل الوضع');
+      return;
+    case 'mode-view':
+      openMode(el.dataset.name);
+      return;
+    case 'mode-close':
+      sel.mode = null;
+      render();
+      return;
+    case 'mode-request-edit':
+      tab = 'requests';
+      render();
+      $('#req-kind').value = 'mode';
+      $('#req-text').value = 'عدّل الوضع ' + el.dataset.name + ': ';
+      $('#req-text').focus();
+      return;
+    case 'mode-request':
+      requestFrom('mode', $('#mode-request-text').value, 'تم إرسال طلب الوضع');
+      return;
+    case 'hook-request':
+      requestFrom('hook', $('#hook-request-text').value, 'تم إرسال طلب الخطاف');
+      return;
+    case 'plan-show':
+      api('GET', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/plan').then(function (d) {
+        planView = d;
+        tab = 'requests';
+        render();
+      }).catch(function (e) { toast(e.message, 'err'); });
+      return;
+    case 'plan-close':
+      planView = null;
+      render();
+      return;
+    case 'req-approve':
+      if (!window.confirm('الموافقة تعني أن الوكيل سيبدأ بناء المشروع الآن. هل تريد المتابعة؟')) { return; }
+      planView = null;
+      change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/decision', { decision: 'approve' }, 'تمت الموافقة. سيبدأ المشغّل البناء على فرع منفصل');
+      return;
+    case 'req-reject':
+      if (!window.confirm('رفض الخطة؟ لن يُبنى المشروع.')) { return; }
+      planView = null;
+      change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/decision', { decision: 'reject' }, 'تم رفض الخطة');
+      return;
+
+    case 'req-update':
+      var upd = S.projects[Number(el.dataset.index)];
+      var updText = fieldValue('upd-' + el.dataset.index).trim();
+      if (!upd || !updText) { toast('اكتب التحديث أولاً', 'err'); return; }
+      requestFrom('update', updText, 'تم إرسال التحديث', '', upd.folder).then(function () {
+        var box = $('#upd-' + el.dataset.index);
+        if (box) { box.value = ''; }
+      });
+      return;
+    case 'project-request':
+      var title = fieldValue('proj-title').trim();
+      if (!fieldValue('proj-goal').trim()) { toast('اكتب هدف المشروع أولاً', 'err'); $('#proj-goal').focus(); return; }
+      requestFrom('project', projectBrief(), 'تم إرسال المشروع. سيبدأ الوكيل بالتخطيط ثم البناء', slugify(title)).then(function () {
+        ['proj-title', 'proj-goal', 'proj-users', 'proj-features', 'proj-notes'].forEach(function (id) {
+          var el = $('#' + id);
+          if (el) { el.value = ''; }
+        });
+      });
+      return;
+    case 'proposal-approve':
+      change('POST', '/api/memory/proposals/' + encodeURIComponent(el.dataset.id) + '/decision',
+        { decision: 'approve', rule: fieldValue('prop-rule-' + el.dataset.index) }, 'تم اعتماد القاعدة');
+      return;
+    case 'proposal-reject':
+      change('POST', '/api/memory/proposals/' + encodeURIComponent(el.dataset.id) + '/decision', { decision: 'reject' }, 'تم رفض الاقتراح');
+      return;
+    case 'decision-add':
+      change('POST', '/api/memory/decisions', { rule: fieldValue('dec-rule'), rationale: fieldValue('dec-why'), days: fieldValue('dec-days'),
+        scope: { kind: fieldValue('dec-kind'), files: fieldValue('dec-files') } }, 'تم اعتماد القاعدة');
+      return;
+    case 'decision-revoke':
+      if (!window.confirm('لن تصل هذه القاعدة إلى الوكيل بعد الآن. هل تريد إلغاءها؟')) { return; }
+      change('POST', '/api/memory/decisions/' + encodeURIComponent(el.dataset.id) + '/revoke', null, 'تم إلغاء القاعدة');
+      return;
+    case 'request-create':
+      requestFrom($('#req-kind').value, $('#req-text').value, 'تم إرسال الطلب');
+      return;
+    case 'request-cancel':
+      change('DELETE', '/api/requests/' + encodeURIComponent(el.dataset.id), null, 'تم إلغاء الطلب');
+      return;
+
+    case 'skill-open':
+      openSkill(el.dataset.name);
+      return;
+    case 'skill-save':
+      drafts.skill = $('#skill-editor').value;
+      change('PUT', '/api/skills/' + encodeURIComponent(sel.skill), { content: drafts.skill }, 'تم حفظ المهارة');
+      return;
+    case 'skill-delete':
+      if (!window.confirm('حذف المهارة ' + sel.skill + '؟ لا يمكن التراجع.')) { return; }
+      change('DELETE', '/api/skills/' + encodeURIComponent(sel.skill), null, 'تم حذف المهارة').then(function () {
+        sel.skill = null;
+        drafts.skill = '';
+        render();
+      });
+      return;
+    case 'toggle-new-skill':
+      showNew.skill = !showNew.skill;
+      render();
+      return;
+    case 'create-skill':
+      var s = newMeta('skill');
+      if (!s.name) { toast('اكتب اسم المهارة أولاً', 'err'); return; }
+      requestFrom('skill', s.description, 'تم إرسال طلب المهارة', s.name).then(function () {
+        showNew.skill = false;
+        render();
+      });
+      return;
+    case 'skill-delete-item':
+      if (!window.confirm('حذف المهارة ' + el.dataset.name + '؟ لا يمكن التراجع.')) { return; }
+      change('DELETE', '/api/skills/' + encodeURIComponent(el.dataset.name), null, 'تم حذف المهارة').then(function () {
+        if (sel.skill === el.dataset.name) { sel.skill = null; drafts.skill = ''; render(); }
+      });
+      return;
+
+    case 'hook-delete-row':
+      if (!window.confirm('حذف هذا الخطاف؟ إن كان له سكربت في مجلد custom فسيُحذف معه.')) { return; }
+      change('DELETE', '/api/hooks/' + encodeURIComponent(el.dataset.id), null, 'تم حذف الخطاف').then(function () {
+        if (sel.hook === el.dataset.id) { drafts.hook = null; sel.hook = null; render(); }
+      });
+      return;
+    case 'hook-edit':
+      openHook(el.dataset.id);
+      return;
+    case 'hook-close':
+      drafts.hook = null;
+      sel.hook = null;
+      lastTest = null;
+      render();
+      return;
+    case 'hook-toggle':
+      var current = S.hooks.filter(function (h) { return h.id === el.dataset.id; })[0];
+      if (!current) { return; }
+      var toggled = JSON.parse(JSON.stringify(current));
+      toggled.enabled = el.checked;
+      change('PUT', '/api/hooks/' + encodeURIComponent(current.id), toggled, el.checked ? 'تم تفعيل الخطاف' : 'تم تعطيل الخطاف');
+      return;
+    case 'hook-save':
+      change('PUT', '/api/hooks/' + encodeURIComponent(sel.hook), readHookForm(), 'تم حفظ الخطاف').then(function () {
+        if (drafts.hook) { openHook(sel.hook); }
+      });
+      return;
+    case 'hook-delete':
+      if (!window.confirm('حذف هذا الخطاف؟')) { return; }
+      change('DELETE', '/api/hooks/' + encodeURIComponent(sel.hook), null, 'تم حذف الخطاف').then(function () {
+        drafts.hook = null;
+        sel.hook = null;
+        render();
+      });
+      return;
+    case 'hook-test':
+      var payload;
+      try { payload = JSON.parse(fieldValue('h-payload') || '{}'); }
+      catch (e) { toast('بيانات الاختبار ليست JSON صالحاً', 'err'); return; }
+      api('POST', '/api/hooks/' + encodeURIComponent(sel.hook) + '/test', { payload: payload }).then(function (d) {
+        lastTest = d;
+        render();
+      }).catch(function (e) { toast(e.message, 'err'); });
+      return;
+
+    case 'agent-save':
+      change('POST', '/api/agent', {
+        name: fieldValue('s-name'),
+        mode: fieldValue('s-mode'),
+        model: fieldValue('s-model')
+      }, 'تم حفظ الإعدادات');
+      return;
+
+    case 'check-run':
+      var files = fieldValue('check-files').split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+      api('POST', '/api/check', { files: files }).then(function (d) {
+        lastCheck = d;
+        render();
+      }).catch(function (e) { toast(e.message, 'err'); });
+      return;
+  }
+}
+
+document.addEventListener('click', function (event) {
+  var el = event.target.closest('[data-act]');
+  if (!el || el.disabled) { return; }
+  if (el.tagName === 'INPUT' && el.type === 'checkbox') { return; } // handled by change event
+  act(el.dataset.act, el);
+});
+
+document.addEventListener('change', function (event) {
+  var el = event.target;
+  if (el.dataset && el.dataset.act === 'hook-toggle') { act('hook-toggle', el); }
+});
+
+document.addEventListener('input', function (event) {
+  if (event.target.id === 'skill-filter') {
+    skillFilter = event.target.value;
+    renderSkillList();
+  }
+});
+
+api('GET', '/api/state').then(function (state) {
+  S = state;
+  render();
+}).catch(function (e) {
+  $('#main').innerHTML = '<div class="card"><h3>تعذر الاتصال بالخادم</h3><p class="muted">' + esc(e.message) + '</p></div>';
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,570 @@
+#!/usr/bin/env node
+// Runs approved project requests without a chat session.
+//
+//   node .agent/tools/worker.js run-once            build the first approved request on its own branch
+//   node .agent/tools/worker.js review <id>         independent review of the branch's changes
+//   node .agent/tools/worker.js finish <id>         commit on the request branch, if the review passed
+//
+// Rules the worker enforces:
+//   - only requests approved in the control panel are built
+//   - every request works on its own branch, agent/<id>, never on the base branch
+//   - a request finishes only after a review whose verdict is OK
+//   - the worker never pushes, merges, or resets
+//
+// CLAUDE_BIN overrides the claude command (the tests use a fake one).
+'use strict';
+
+var fs = require('fs');
+var path = require('path');
+var childProcess = require('child_process');
+var crypto = require('crypto');
+
+var AGENT = path.resolve(__dirname, '..', '..');
+var server = require(path.join(AGENT, '.agent', 'ui', 'server.js'));
+var ROUTE = require(path.join(AGENT, '.agent', 'tools', 'route.js'));
+var TASKS = require(path.join(AGENT, '.agent', 'tools', 'task-decomposer.js'));
+var DRAFT = require(path.join(AGENT, '.agent', 'tools', 'task-planner.js'));
+var SCHEDULER = require(path.join(AGENT, '.agent', 'tools', 'safe-scheduler.js'));
+var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
+var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
+var STATE = path.join(server.ROOT, '.agent', 'state');
+var REVIEW_LIMIT = 60000;
+// Fixed rules, sent as an appended system prompt so they sit in the cached prefix. The message
+// carries only the task, which is the part that changes from run to run.
+var BUILD_RULES_FILE = path.join(AGENT, '.agent', 'prompts', 'build-rules.md');
+var REVIEW_RULES_FILE = path.join(AGENT, '.agent', 'prompts', 'review-rules.md');
+var IDENTITY = ['-c', 'user.name=Agent 009', '-c', 'user.email=agent009@local'];
+
+function ensureDir(dir) {
+  if (fs.existsSync(dir)) { return; }
+  ensureDir(path.dirname(dir));
+  fs.mkdirSync(dir);
+}
+
+function monitorEvent(id, task, model, phase, detail) {
+  try {
+    var file = path.join(STATE, 'worker-monitor.jsonl');
+    ensureDir(path.dirname(file));
+    fs.appendFileSync(file, JSON.stringify({timestamp: new Date().toISOString(), requestId: id,
+      taskId: task, model: model || null, phase: phase, detail: String(detail || '').slice(0, 500),
+      runId: process.pid + ':' + id + ':' + task}) + '\n', 'utf8');
+  } catch (err) { console.error('Monitor event not recorded: ' + err.message); }
+}
+function say(message) { console.log(message); }
+function die(message, code) { console.error(message); process.exit(code || 1); }
+
+function git(cwd, args) {
+  var result = childProcess.spawnSync('git', args, { cwd: cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  return { code: result.status === null ? 1 : result.status, out: (result.stdout || '').trim(), err: (result.stderr || '').trim() };
+}
+
+function currentBranch(folder) {
+  return git(folder, ['rev-parse', '--abbrev-ref', 'HEAD']).out;
+}
+
+// Creates a repository when the folder has none, with one commit so branches have a base.
+function ensureRepo(folder) {
+  if (!fs.existsSync(path.join(folder, '.git'))) { git(folder, ['init', '-q']); }
+  if (git(folder, ['rev-parse', '--verify', 'HEAD']).code !== 0) {
+    git(folder, ['add', '-A']);
+    git(folder, IDENTITY.concat(['commit', '-q', '--allow-empty', '-m', 'Initial state']));
+  }
+}
+
+function readRequests() { return server.readRequests(); }
+
+function update(id, patch) {
+  var list = readRequests();
+  var match = list.filter(function (r) { return r.id === id; })[0];
+  if (!match) { die('No request with id ' + id, 2); }
+  Object.keys(patch).forEach(function (key) { match[key] = patch[key]; });
+  match.updatedAt = new Date().toISOString();
+  server.writeRequests(list);
+  server.syncAll();
+  return match;
+}
+
+function findRequest(id) {
+  var match = readRequests().filter(function (r) { return r.id === id; })[0];
+  if (!match) { die('No request with id ' + id, 2); }
+  return match;
+}
+
+// Reads claude's JSON result: the answer text and the real token use of the run.
+function parseResult(stdout) {
+  try {
+    var data = JSON.parse(stdout);
+    var u = data.usage || {};
+    return {
+      text: String(data.result || ''),
+      isError: data.is_error === true,
+      usage: {
+        input: u.input_tokens || 0,
+        output: u.output_tokens || 0,
+        cacheRead: u.cache_read_input_tokens || 0,
+        cacheWrite: u.cache_creation_input_tokens || 0,
+        costUsd: data.total_cost_usd || 0
+      }
+    };
+  } catch (err) {
+    return { text: stdout, isError: false, usage: null };
+  }
+}
+
+// Runs claude in print mode. The fixed rules file goes in as an appended system prompt; the task
+// goes in on stdin. The raw output goes to a log file.
+function runClaude(prompt, cwd, logFile, model, rulesFile, readonly) {
+  var bin = process.env.CLAUDE_BIN || 'claude';
+  var args = ['-p', '--permission-mode', readonly ? 'plan' : 'acceptEdits', '--model', model, '--output-format', 'json',
+    '--append-system-prompt-file', '"' + rulesFile + '"'];
+  if (readonly) { args.push('--tools', '""'); }
+  var result = childProcess.spawnSync(bin, args, {
+    cwd: cwd,
+    input: prompt,
+    shell: true,
+    encoding: 'utf8',
+    timeout: 60 * 60 * 1000,
+    maxBuffer: 64 * 1024 * 1024
+  });
+  var output = (result.stdout || '') + (result.stderr || '') + (result.error ? '\n' + result.error.message : '');
+  ensureDir(path.dirname(logFile));
+  fs.writeFileSync(logFile, output, 'utf8');
+  var parsed = parseResult(result.stdout || '');
+  var code = result.status === null ? 1 : result.status;
+  if (code === 0 && parsed.isError) { code = 1; }
+  return { code: code, stdout: parsed.text, usage: parsed.usage };
+}
+
+// Appends one run's token use to the request, so the panel can show the real cost and cache share.
+function recordUsage(id, phase, model, usage) {
+  if (!usage) { return; }
+  var list = findRequest(id).usage || [];
+  list.push({
+    phase: phase, model: model, input: usage.input, output: usage.output,
+    cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, costUsd: usage.costUsd,
+    at: new Date().toISOString()
+  });
+  update(id, { usage: list });
+}
+
+// The message for a build: only what changes between runs. The rules live in BUILD_RULES_FILE.
+function buildTask(request, folder) {
+  var skill = path.join(folder, '.agent', 'skills', 'project-builder.md');
+  if (!fs.existsSync(skill)) { skill = path.join(AGENT, '.agent', 'skills', 'project-builder.md'); }
+  var isUpdate = request.kind === 'update';
+  return [
+    'Task: ' + (isUpdate
+      ? 'apply an update to the existing project in this folder. Read the change plan, then the project, and keep what already works.'
+      : 'build the project described in the plan.'),
+    'Request: ' + request.id,
+    'Plan file: ' + (isUpdate ? 'UPDATES/' + request.id + '.md' : 'PLAN.md'),
+    'Procedure file: ' + skill,
+    '',
+    isUpdate ? 'The update the user asked for:' : 'The brief from the user:',
+    request.text
+  ].join('\n');
+}
+
+// The rules the user approved that fit this step. They go in the message, not in the rules file,
+// so the cached prefix stays the same.
+function rulesFor(request, folder, step) {
+  try {
+    var files = step.affectedFiles || [];
+    var block = MEMORY.rulesBlock(MEMORY.activeRules({ kinds: [request.kind], projects: [folder], files: files, filesUnknown: !files.length }));
+    return block ? '\n\n' + block : '';
+  } catch (err) { return ''; }
+}
+
+// Learning never blocks the workflow: a failure here is reported and the work goes on.
+function learn(what, fn) {
+  try { return fn(); } catch (err) { console.error('Memory not updated (' + what + '): ' + err.message); return 0; }
+}
+
+// Asks the cheapest model, with no tools, what a blocking review teaches. Returns the lesson count.
+function distill(id, reviewText, diff) {
+  return learn('review', function () {
+    var request = findRequest(id);
+    return DISTILL.afterReview(request, reviewText, diff, function (prompt) {
+      var model = ROUTE.models().haiku;
+      var run = runClaude(prompt, request.folder, path.join(STATE, 'runs', id + '-distill.log'), model, DISTILL.RULES_FILE, true);
+      recordUsage(id, 'distill', model, run.usage);
+      return run.code === 0 ? run.stdout : '';
+    });
+  });
+}
+
+function reviewFile(id) { return path.join(STATE, 'reviews', id + '.md'); }
+
+function verdictOf(text) {
+  // Only the first line counts: a verdict quoted later in the findings must not decide.
+  var line = (text.match(/^\s*VERDICT:\s*(OK|BLOCKER)\b/) || [])[1];
+  return line || 'NONE';
+}
+
+// Draft generation is deliberately restricted to requests awaiting user approval.
+// A draft is not approval, and this command never starts the build worker.
+function planTasks(id) {
+  var request = findRequest(id);
+  if (request.status !== 'awaiting_approval' || (request.kind !== 'project' && request.kind !== 'update')) {
+    die('Task planning requires a project/update awaiting approval.', 3);
+  }
+  var folder = request.folder;
+  if (!folder || !fs.existsSync(folder)) { die('Project folder missing.', 3); }
+  var planRel = request.kind === 'update' ? 'UPDATES/' + id + '.md' : 'PLAN.md';
+  var planPath = path.join(folder, planRel);
+  if (!fs.existsSync(planPath)) { die('Plan missing: ' + planRel, 3); }
+  var text = fs.readFileSync(planPath, 'utf8');
+  var prompt = DRAFT.prompt(request.text, text);
+  var model = ROUTE.route({ kind: 'plan' }).model;
+  var log = path.join(STATE, 'runs', id + '-task-plan.log');
+  var run = runClaude(prompt, folder, log, model, DRAFT.RULES_FILE, true);
+  recordUsage(id, 'task-plan', model, run.usage);
+  if (run.code !== 0) { die('Task planner failed. Log: ' + log, 1); }
+  var steps;
+  try { steps = DRAFT.parse(run.stdout); }
+  catch (err) { die('Invalid generated task plan: ' + err.message, 2); }
+  // No overwrite of existing task plans: an operator must review before replacing.
+  var relative = '.agent/plans/' + id + '.json';
+  var target = path.join(folder, relative);
+  if (fs.existsSync(target)) { die('Task plan already exists: ' + relative, 3); }
+  ensureDir(path.dirname(target));
+  fs.writeFileSync(target, JSON.stringify({ tasks: steps }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+  update(id, { taskPlanFile: relative, taskPlanStatus: 'draft', taskCount: steps.length, taskPlanHash: crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') });
+  say('Draft created: ' + target + '. Review it and approve the request in the control panel.');
+}
+
+// Optional quality gate: a fixed, operator-selected test runner, never model-authored shell.
+function taskCheck(folder, request) {
+  if (!request.taskCheck) { return { code: 0, skipped: true }; }
+  var commands = { 'npm-test': ['npm', ['test', '--', '--runInBand']], 'node-test': [process.execPath, ['--test']] };
+  var cmd = commands[request.taskCheck];
+  if (!cmd) { return { code: 2, output: 'unsupported taskCheck (npm-test or node-test)' }; }
+  if (request.taskCheck === 'npm-test') { cmd = ['npm', ['test']]; }
+  var result = childProcess.spawnSync(cmd[0], cmd[1], {
+    cwd: folder, encoding: 'utf8', shell: false, timeout: 10 * 60 * 1000, maxBuffer: 4 * 1024 * 1024
+  });
+  return { code: result.status === null ? 1 : result.status, output: String(result.stdout || '') + String(result.stderr || '') + (result.error ? result.error.message : '') };
+}
+
+// ---------- commands ----------
+
+function previewSchedule(id) {
+  var request = findRequest(id);
+  if (!request.taskPlanFile || !request.folder) { die('Request has no DAG plan.', 3); }
+  var rel = String(request.taskPlanFile).replace(/\\/g, '/');
+  if (!/^[a-zA-Z0-9_./-]+\.json$/.test(rel) || rel.split('/').indexOf('..') !== -1) { die('Unsafe task plan path.', 3); }
+  var base = fs.realpathSync(request.folder);
+  var target = fs.realpathSync(path.resolve(base, rel));
+  if (target.indexOf(base + path.sep) !== 0) { die('Plan outside project.', 3); }
+  if (request.taskPlanHash && crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== request.taskPlanHash) { die('Task plan changed after approval.', 3); }
+  var result = SCHEDULER.preview(JSON.parse(fs.readFileSync(target, 'utf8')), 2);
+  say(JSON.stringify(result, null, 2));
+}
+
+function runOnce() {
+  
+  var request = readRequests().filter(function (r) {
+    return (r.kind === 'project' || r.kind === 'update') && r.status === 'approved';
+  })[0];
+  if (!request) { say('Nothing approved to build.'); return; }
+
+  var folder = request.folder;
+  if (!folder || !fs.existsSync(folder)) {
+    update(request.id, { status: 'failed', result: 'project folder is missing: ' + folder });
+    die('Folder missing for ' + request.id, 1);
+  }
+
+  ensureRepo(folder);
+  var base = currentBranch(folder);
+  var branch = 'agent/' + request.id;
+  var exists = git(folder, ['rev-parse', '--verify', branch]).code === 0;
+  var switched = git(folder, exists ? ['checkout', '-q', branch] : ['checkout', '-q', '-b', branch]);
+  if (switched.code !== 0) {
+    update(request.id, { status: 'failed', result: 'could not switch to ' + branch + ': ' + switched.err });
+    die('Branch switch failed: ' + switched.err, 1);
+  }
+
+  update(request.id, { status: 'running', branch: branch, baseBranch: base });
+  monitorEvent(request.id, 'request', null, 'request.started', branch);
+  say('Building ' + request.id + ' on branch ' + branch + ' (base ' + base + ')');
+
+  // Optional approved DAG. A request without taskPlanFile keeps the original single-build behavior.
+  // Only a relative path within the project is accepted. The DAG must exist before execution.
+  var steps = null;
+  if (request.taskPlanFile) {
+    var rel = String(request.taskPlanFile).replace(/\\/g, '/');
+    if (!/^[a-zA-Z0-9_./-]+\.json$/.test(rel) || rel.split('/').indexOf('..') !== -1 || path.isAbsolute(rel)) {
+      update(request.id, { status: 'failed', result: 'invalid taskPlanFile path' });
+      die('Invalid taskPlanFile', 2);
+    }
+    var taskFile = path.resolve(folder, rel);
+    if (taskFile.indexOf(path.resolve(folder) + path.sep) !== 0) {
+      update(request.id, { status: 'failed', result: 'taskPlanFile outside project' });
+      die('Invalid taskPlanFile', 2);
+    }
+    try {
+      if (fs.realpathSync(taskFile).indexOf(fs.realpathSync(folder) + path.sep) !== 0) { throw Error('task plan resolves outside project'); }
+      if (request.taskPlanHash && crypto.createHash('sha256').update(fs.readFileSync(taskFile)).digest('hex') !== request.taskPlanHash) { throw Error('task plan changed after draft; regenerate and reapprove'); }
+      steps = TASKS.load(taskFile);
+    }
+    catch (err) {
+      update(request.id, { status: 'failed', result: 'invalid task plan: ' + err.message });
+      die('Invalid task plan: ' + err.message, 2);
+    }
+  }
+  var allSteps = steps || [{ id: 'build', text: request.text, affectedFiles: Array.isArray(request.affectedFiles) ? request.affectedFiles : [] }];
+  var model = null;
+  var choice = null;
+  var log = '';
+  var run = null;
+  var completed = [];
+  for (var si = 0; si < allSteps.length; si++) {
+    var step = allSteps[si];
+    choice = ROUTE.route({ kind: 'build', text: step.text, affectedFiles: step.affectedFiles });
+    model = choice.model;
+    var prompt = steps ? [
+      'This is an approved subtask of request ' + request.id + '. Not a new request.',
+      'Follow the approved project plan: ' + (request.kind === 'update' ? 'UPDATES/' + request.id + '.md' : 'PLAN.md'),
+      'Subtask ' + (si + 1) + '/' + allSteps.length + ': ' + step.id,
+      'Completed prerequisite tasks: ' + (step.dependsOn || []).join(', '),
+      'Implement ONLY this subtask. Preserve previous completed changes. Do not commit, merge, or push.',
+      'Task: ' + step.text
+    ].join('\n') : buildTask(request, folder);
+    prompt += rulesFor(request, folder, step);
+    log = path.join(STATE, 'runs', request.id + (steps ? '-' + step.id : '') + '.log');
+    monitorEvent(request.id, step.id, model, 'task.started', step.text);
+    monitorEvent(request.id, step.id, model, 'execution.started', 'Sequential worker execution');
+    run = runClaude(prompt, folder, log, model, BUILD_RULES_FILE);
+    recordUsage(request.id, steps ? 'task:' + step.id : 'build', model, run.usage);
+    if (run.code !== 0 && model !== ROUTE.escalate(model)) {
+      say('Attempt with ' + model + ' failed. Retrying with ' + ROUTE.escalate(model) + '.');
+      model = ROUTE.escalate(model);
+      monitorEvent(request.id, step.id, model, 'task.retry', 'Build attempt failed; escalating');
+      log = path.join(STATE, 'runs', request.id + (steps ? '-' + step.id : '') + '-retry.log');
+      run = runClaude(prompt, folder, log, model, BUILD_RULES_FILE);
+      recordUsage(request.id, steps ? 'task-retry:' + step.id : 'build-retry', model, run.usage);
+    }
+    if (run.code === 0 && steps && request.taskCheck) {
+      var check = taskCheck(folder, request);
+      var checkLog = path.join(STATE, 'runs', request.id + '-' + step.id + '-check.log');
+      ensureDir(path.dirname(checkLog));
+      fs.writeFileSync(checkLog, check.output || '', 'utf8');
+      if (check.code !== 0) {
+        monitorEvent(request.id, step.id, model, 'quality.failed', 'Quality gate returned ' + check.code);
+        say('Quality gate failed for ' + step.id + '.');
+        learn('check', DISTILL.checkFailed.bind(null, request, step, check.output));
+        if (ROUTE.escalate(model) !== model) {
+          model = ROUTE.escalate(model);
+          var repairPrompt = prompt + '\nQuality gate failed. Repair this task without undoing previous work. Test output:\n' + (check.output || '').slice(-8000);
+          var repairLog = path.join(STATE, 'runs', request.id + '-' + step.id + '-repair.log');
+          run = runClaude(repairPrompt, folder, repairLog, model, BUILD_RULES_FILE);
+          recordUsage(request.id, 'task-repair:' + step.id, model, run.usage);
+          if (run.code === 0) {
+            check = taskCheck(folder, request);
+            fs.writeFileSync(checkLog, check.output || '', 'utf8');
+          }
+        }
+        if (run.code === 0 && check.code !== 0) { run.code = check.code; }
+      }
+    }
+    if (run.code !== 0) {
+      monitorEvent(request.id, step.id, model, 'task.failed', 'Exit code ' + run.code);
+      monitorEvent(request.id, step.id, model, 'execution.failed', 'Exit code ' + run.code);
+      update(request.id, { status: 'failed', model: model, completedTasks: completed, result: 'task ' + step.id + ' exited with code ' + run.code + '. Log: ' + log });
+      die('Build failed at ' + step.id + '. Log: ' + log, 1);
+    }
+    monitorEvent(request.id, step.id, model, 'task.completed', 'Task completed');
+    monitorEvent(request.id, step.id, model, 'execution.completed', 'Sequential worker execution finished');
+    completed.push(step.id);
+    update(request.id, { model: model, completedTasks: completed.slice(), routing: choice.reason });
+  }
+  monitorEvent(request.id, 'request', model, 'request.built', 'Build finished');
+  update(request.id, { status: 'built', model: model, routing: choice.reason, result: 'build finished with ' + model + '. Log: ' + log });
+  say('Built ' + request.id + '. Next: node .agent/tools/worker.js review ' + request.id);
+}
+
+// Opt-in command: never invoked by run-once or the UI. Requires an approved request.
+async function parallelBuild(id) {
+  
+  if (Number(process.versions.node.split('.')[0]) < 18) {
+    throw Error('Parallel build needs Node 18 or newer (this is ' + process.version + '). Run it with node-agent009.cmd.');
+  }
+  var request = findRequest(id);
+  if ((request.kind !== 'project' && request.kind !== 'update') || request.status !== 'approved') {
+    throw Error('Parallel build requires an approved project/update request');
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,48}$/.test(id)) throw Error('Unsafe request ID');
+  if (!request.taskPlanFile || !request.taskPlanHash) throw Error('Approved hashed DAG required');
+  if (!request.folder || !fs.existsSync(request.folder)) throw Error('Project missing');
+  var folder = fs.realpathSync(request.folder);
+  var rel = String(request.taskPlanFile).replace(/\\/g, '/');
+  if (!/^[a-zA-Z0-9_./-]+\.json$/.test(rel) || rel.split('/').indexOf('..') !== -1) throw Error('Unsafe task plan path');
+  var planPath = fs.realpathSync(path.resolve(folder, rel));
+  if (!planPath.startsWith(folder + path.sep)) throw Error('Plan outside repository');
+  var data = fs.readFileSync(planPath);
+  if (crypto.createHash('sha256').update(data).digest('hex') !== request.taskPlanHash) throw Error('Plan hash mismatch');
+  var plan = JSON.parse(data.toString('utf8'));
+  var tasks = TASKS.validate(plan);
+  if (tasks.some(function(t){return !t.affectedFiles.length || t.affectedFiles.some(function(f){return !SCHEDULER.normalizeFile(f);});})) throw Error('All tasks need safe affectedFiles');
+  var branch = 'agent/' + id;
+  if (git(folder, ['rev-parse','--verify',branch]).code === 0) throw Error('Request branch already exists');
+  if (git(folder, ['status','--porcelain=v1','--untracked-files=all']).out) throw Error('Repository must be clean');
+  var baseBranch = currentBranch(folder);
+  if (!baseBranch || baseBranch === 'HEAD') throw Error('Detached HEAD not supported');
+  var baseCommit = git(folder, ['rev-parse','HEAD']).out;
+  var workspace = path.join(STATE, 'parallel-workspaces', id);
+  var INTEGRATION = require('./staged-parallel-integration.js');
+  var ASYNC = require('./async-claude-runner.js');
+  update(id, {status:'running', branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace});
+  try {
+    var result = await INTEGRATION.run(plan, {
+      repository:folder, workspace:workspace, runId:id, maxParallel:2,
+      execute:async function(task, dir) {
+        var choice = ROUTE.route({kind:'build', text:task.text, affectedFiles:task.affectedFiles});
+        var prompt = [
+          'Approved subtask of request '+id+'.',
+          'Implement ONLY this task, changing ONLY the declared affected files.',
+          'Do not commit, merge, push, or modify files outside this worktree.',
+          'Affected files: '+task.affectedFiles.join(', '),
+          'Task: '+task.text
+        ].join('\n');
+        var log = path.join(STATE,'runs',id+'-'+task.id+'-parallel.log');
+        monitorEvent(id,task.id,choice.model,'task.started','Parallel isolated worktree');
+        var run = await ASYNC.run({cwd:dir, rulesFile:BUILD_RULES_FILE, logFile:log, model:choice.model, prompt:prompt});
+        var parsed = parseResult(run.stdout || '');
+        recordUsage(id,'parallel:'+task.id,choice.model,parsed.usage);
+        if (parsed.isError) run.code = 1;
+        monitorEvent(id,task.id,choice.model,run.code === 0 ? 'task.completed':'task.failed','Exit '+run.code);
+        return run;
+      }
+    });
+    var commit = git(folder,['rev-parse','--verify',result.stagingBranch]).out;
+    if (!commit || git(folder,['branch',branch,commit]).code !== 0) throw Error('Could not publish request branch');
+    update(id,{status:'built',branch:branch,baseBranch:baseBranch,parallelStaged:true,
+      parallelCommit:commit,parallelBaseCommit:baseCommit,completedTasks:result.completed,
+      result:'Parallel build staged on '+branch+'. Review required; not merged.'});
+    say('Staged '+id+' on '+branch+'. Next: review '+id);
+  } catch(err) {
+    update(id,{status:'failed',result:'Parallel build failed: '+err.message});
+    throw err;
+  }
+}
+
+function review(id) {
+  var request = findRequest(id);
+  if (request.status !== 'built' && request.status !== 'reviewed') {
+    die('Request ' + id + ' is not built yet (status: ' + request.status + ')', 3);
+  }
+  var folder = request.folder;
+  if (request.parallelStaged) {
+    if (git(folder,['rev-parse',request.branch]).out !== request.parallelCommit) die('Parallel branch changed since build',3);
+  } else { git(folder, ['add', '-A']); }
+  // What is reviewed, so finish() can refuse to commit anything else.
+  var reviewedTree = request.parallelStaged ? '' : git(folder, ['write-tree']).out;
+  var diff = request.parallelStaged
+    ? (function () {
+    if (!/^[0-9a-f]{40,64}$/.test(String(request.parallelBaseCommit || '')) ||
+        !/^[0-9a-f]{40,64}$/.test(String(request.parallelCommit || ''))) {
+      die('Review refused: missing or invalid commit identity', 3);
+    }
+    var result = git(folder, ['diff', request.parallelBaseCommit, request.parallelCommit]);
+    if (result.code !== 0) {
+      die('Review refused: git diff failed: ' + result.err, 3);
+    }
+    if (!result.out) {
+      die('Review refused: empty parallel diff', 3);
+    }
+    return result.out;
+  })()
+    : git(folder, ['diff', '--cached', request.baseBranch || 'HEAD']).out;
+  if (diff.length > REVIEW_LIMIT) { die('Review refused: diff exceeds REVIEW_LIMIT; split the changes into smaller tasks.', 3); }
+
+  // The review rules live in REVIEW_RULES_FILE; the message is the plan to check against and the diff.
+  var planFile = request.kind === 'update' ? 'UPDATES/' + id + '.md' : 'PLAN.md';
+  var prompt = 'Plan file: ' + planFile + '\n\n## Diff\n' + diff;
+
+  var reviewModel = ROUTE.route({ kind: 'review' }).model;
+  monitorEvent(id, 'review', reviewModel, 'review.started', 'Review started');
+  var run = runClaude(prompt, folder, path.join(STATE, 'runs', id + '-review.log'), reviewModel, REVIEW_RULES_FILE);
+  recordUsage(id, 'review', reviewModel, run.usage);
+  if (run.code !== 0) { die('Review did not run (exit ' + run.code + ')', 1); }
+  ensureDir(path.dirname(reviewFile(id)));
+  fs.writeFileSync(reviewFile(id), run.stdout, 'utf8');
+  var verdict = verdictOf(run.stdout);
+  monitorEvent(id, 'review', reviewModel, 'review.completed', verdict);
+  update(id, { status: 'reviewed', verdict: verdict, reviewedTree: reviewedTree, result: 'review verdict: ' + verdict });
+  if (verdict === 'BLOCKER') { distill(id, run.stdout, diff); }
+  say('Review of ' + id + ': ' + verdict);
+}
+
+function finish(id) {
+  var request = findRequest(id);
+  if (request.status !== 'reviewed') { die('Request ' + id + ' has not been reviewed (status: ' + request.status + ')', 3); }
+  if (request.verdict !== 'OK') { die('The review did not pass (verdict: ' + request.verdict + '). Fix the findings first.', 3); }
+
+  var folder = request.folder;
+  var branch = request.branch || '';
+  if (request.parallelStaged) {
+    if (git(folder,['rev-parse',branch]).out !== request.parallelCommit) die('Parallel branch changed after review',3);
+    update(id,{status:'done',result:'Reviewed commits on '+branch+'. Not merged to base branch.'});
+    learn('finish', DISTILL.afterFinish.bind(null, request));
+    say('Finished '+id+' on '+branch+'. Branch not merged.');
+    return;
+  }
+  if (branch.indexOf('agent/') !== 0 || currentBranch(folder) !== branch) {
+    die('Refusing to commit: the folder is not on ' + branch + '.', 3);
+  }
+
+  git(folder, ['add', '-A']);
+  if (!request.reviewedTree || git(folder, ['write-tree']).out !== request.reviewedTree) {
+    die('Files changed after the review. Run: node .agent/tools/worker.js review ' + id, 3);
+  }
+  var staged = git(folder, ['diff', '--cached', '--quiet']).code !== 0;
+  if (staged) {
+    var commit = git(folder, IDENTITY.concat(['commit', '-q', '-m', 'agent ' + id + ': ' + (request.name || request.kind)]));
+    if (commit.code !== 0) { die('Commit failed: ' + commit.err, 1); }
+  }
+  // Return the project folder to its base branch, so it shows the released state by default.
+  if (request.baseBranch) { git(folder, ['checkout', '-q', request.baseBranch]); }
+  monitorEvent(id, 'request', null, 'request.done', 'Committed');
+  update(id, { status: 'done', result: 'committed on ' + branch + '. Review the branch, then merge it in git yourself.' });
+  learn('finish', DISTILL.afterFinish.bind(null, request));
+  say('Finished ' + id + ' on ' + branch + '. The branch is not merged.');
+}
+
+// ---------- entry ----------
+
+module.exports = { buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE,BUILD_RULES_FILE: BUILD_RULES_FILE, REVIEW_RULES_FILE: REVIEW_RULES_FILE };
+
+if (require.main === module) {
+  var args = process.argv.slice(2);
+  var command = args[0];
+  if (command === 'preview-schedule' && args[1]) { previewSchedule(args[1]); }
+  else if (command === 'plan-tasks' && args[1]) { planTasks(args[1]); }
+  else if (command === 'parallel-status') {
+    var integration = require('./staged-parallel-integration.js');
+    var asyncRunner = require('./async-claude-runner.js');
+    var guard = require('./worktree-file-guard.js');
+
+    console.log(JSON.stringify({
+      version: '1.5',
+      parallelExecutionEnabled: false,
+      parallelCommandAvailable: true,
+      stagedIntegrationAvailable: typeof integration.run === 'function',
+      asyncClaudeAvailable: typeof asyncRunner.run === 'function',
+      worktreeGuardAvailable: typeof guard.check === 'function',
+      workerIntegrationComplete: true
+    }, null, 2));
+  }
+  else if (command === 'parallel-build' && args[1]) {
+    parallelBuild(args[1]).catch(function(err){console.error(err.stack || err.message);process.exitCode=1;});
+  }
+  else if (command === 'run-once') { runOnce(); }
+  else if (command === 'review' && args[1]) { review(args[1]); }
+  else if (command === 'finish' && args[1]) { finish(args[1]); }
+  else {
+    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | review <id> | finish <id>');
+    process.exit(1);
+  }
+}
+

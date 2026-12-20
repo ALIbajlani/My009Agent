@@ -1,0 +1,248 @@
+# هيكلية العمل — MySubAgent (الوكيل 009)
+
+الحالة بعد الإصلاح والتنظيف · 2026-12-20
+
+---
+
+## 1. الفكرة في سطرين
+
+Claude Code هو العقل، وهذا المشروع هو النظام الذي يديره: يستقبل الطلبات، ويفرض خطة ثم موافقة ثم بناء ثم مراجعة، ويعرض ما يجري.
+
+## 2. المخطط العام
+
+```
+                 ┌────────────────────────────┐
+   المستخدم ───► │ لوحة التحكم 127.0.0.1:4317 │
+                 │ ui/server.js               │
+                 └─────────────┬──────────────┘
+                               │ يكتب
+                               ▼
+                 .agent/state/requests.json ◄──── tools/requests.js
+                     │         │                        ▲
+          يقرأ       │         │ يقرأ                   │
+        ┌────────────┘         ▼                        │
+        ▼                 tools/worker.js        جلسة Claude Code
+   companion/             │  route.js ► النموذج          │
+   (رفيق سطح المكتب)      │  claude -p ► بناء ومراجعة    │ الخطافات
+        ▲                 ▼                              ▼
+        │           مشروعك: فرع agent/<id>        .agent/hooks/*.js
+        └──────────── .agent/state/events.jsonl ◄────────┘
+```
+
+## 3. شجرة المشروع
+
+```
+MySubAgent/
+├── CLAUDE.md                 قواعد كل جلسة (أقسام منها تولّدها اللوحة)
+├── AGENT_GUIDE.md            دليل الاستخدام
+├── AgentName.txt             اسم الوكيل
+├── install-agent.bat         تثبيت الوكيل في مشروع آخر
+├── node-agent009.cmd         تشغيل بـ Node 20
+├── .gitignore
+├── .claude/settings.json     الخطافات والصلاحيات
+├── .agent/
+│   ├── hooks/                يعمل تلقائياً
+│   │   ├── requests-inbox.js      يمرر الوضع والطلبات للجلسة
+│   │   ├── post-file-edit.js      يحدّث خريطة الكود
+│   │   ├── pre-commit-check.js    يفحص التوافق قبل الحفظ
+│   │   ├── notify-done.js         تنبيه انتهاء المهمة
+│   │   └── companion-events.js    يغذّي الرفيق
+│   ├── modes/                plan · code · execute
+│   ├── skills/               7 إجراءات عمل
+│   ├── prompts/              قواعد البناء والمراجعة وتخطيط المهام
+│   ├── state/                agent.json و hooks.json (والباقي سجلات محلية)
+│   ├── tools/
+│   │   ├── requests.js                  إدارة الطلبات
+│   │   ├── worker.js                    البناء والمراجعة والإنهاء
+│   │   ├── route.js                     اختيار النموذج
+│   │   ├── task-planner.js              مسودة خطة مهام
+│   │   ├── task-decomposer.js           التحقق من المهام وترتيبها
+│   │   ├── safe-scheduler.js            موجات بلا تعارض ملفات
+│   │   ├── staged-parallel-integration.js   التنفيذ المتوازي
+│   │   ├── isolated-worktree-manager.js     نسخ git معزولة
+│   │   ├── worktree-file-guard.js           منع التعديل خارج المسموح
+│   │   ├── async-claude-runner.js           تشغيل Claude بمهلة وحدود
+│   │   ├── graph-deps.js                    اعتماديات الملفات
+│   │   ├── install-agent.js                 المثبّت
+│   │   └── run-worker.bat                   للجدولة
+│   └── ui/                   server.js · index.html · dashboard.html · telemetry.js · css · test/
+├── companion/                تطبيق Electron
+│   ├── src/main/             النافذة، الأحداث، الحالة، الحركة، الإعدادات
+│   ├── src/preload/          جسر آمن
+│   ├── src/renderer/         رسم Three.js وتحريك الشخصيات والأصوات
+│   ├── src/shared/events.js  عقد الأحداث
+│   ├── assets/characters/    CuteBot · BattleDroid · ToonTrooper
+│   └── test/
+├── tests/                    اختبار مشغّل Claude
+└── graphify-out/             خريطة الكود (تُولَّد محلياً)
+```
+
+## 4. دورة العمل
+
+```
+pending ──(الوكيل يكتب PLAN.md)──► awaiting_approval
+        ──(زر الموافقة)──────────► approved
+        ──(worker run-once)──────► running ──► built
+        ──(worker review)────────► reviewed (OK / BLOCKER)
+        ──(worker finish)────────► done
+```
+
+| الخطوة | من ينفذها | الأمر |
+|---|---|---|
+| إرسال الطلب | أنت | من اللوحة |
+| كتابة الخطة | جلسة Claude | `requests.js plan <id> <مجلد>` |
+| الموافقة | أنت | من اللوحة |
+| البناء | العامل | `worker.js run-once` |
+| المراجعة | العامل (Opus) | `worker.js review <id>` |
+| الحفظ | العامل | `worker.js finish <id>` |
+| الدمج | أنت | `git merge` |
+
+اختياري: `plan-tasks <id>` يقسم المشروع إلى مهام، و`parallel-build <id>` ينفذها متوازية (يحتاج Node 18 أو أحدث).
+
+## 5. الكود الأساسي
+
+مقتطفات من الملفات نفسها. الكود الكامل في المسارات المذكورة.
+
+### 5.1 لا يُحفظ إلا ما رُوجع — `.agent/tools/worker.js`
+
+```js
+// عند المراجعة
+var reviewedTree = request.parallelStaged ? '' : git(folder, ['write-tree']).out;
+
+// عند الإنهاء
+git(folder, ['add', '-A']);
+if (!request.reviewedTree || git(folder, ['write-tree']).out !== request.reviewedTree) {
+  die('Files changed after the review. Run: node .agent/tools/worker.js review ' + id, 3);
+}
+```
+
+### 5.2 حكم المراجعة من السطر الأول — `worker.js`
+
+```js
+function verdictOf(text) {
+  var line = (text.match(/^\s*VERDICT:\s*(OK|BLOCKER)\b/) || [])[1];
+  return line || 'NONE';
+}
+```
+
+### 5.3 اختيار النموذج — `.agent/tools/route.js`
+
+```js
+if (CRITICAL_TOPICS.test(text)) { points += 4; }
+if (COMPLEX_TOPICS.test(text)) { points += 2; }
+if (LARGE_SCOPE.test(text)) { points += 2; }
+if (files > 10) { points += 3; } else if (files >= 4) { points += 2; } else if (files > 1) { points += 1; }
+// ...
+var tier = points <= 1 ? 'haiku' : (points <= 3 ? 'sonnet' : 'opus');
+```
+
+### 5.4 ملف الطلبات لا يُمسح عند تلفه — `.agent/ui/server.js`
+
+```js
+function readRequests() {
+  if (!fs.existsSync(FILES.requests)) { return []; }
+  var stored = readJson(FILES.requests, null);
+  if (!Array.isArray(stored)) { throw httpError(500, 'requests.json is not a valid JSON list. ...'); }
+  return stored;
+}
+```
+
+### 5.5 فحص الـ commit — `.agent/hooks/pre-commit-check.js`
+
+```js
+if (payload.tool_name !== 'Bash' && payload.tool_name !== 'PowerShell') { return; }
+var commit = command.match(/\bgit((?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+))*)\s+commit\b/);
+if (!commit) { return; }
+```
+
+خطأ واحد يعني رمز خروج `2` ومنع الحفظ. ويُستثنى `.agent/` و`companion/`.
+
+## 6. الخطافات
+
+| الحدث | الملف |
+|---|---|
+| SessionStart · UserPromptSubmit | `requests-inbox.js` |
+| PreToolUse (`Bash\|PowerShell`) | `pre-commit-check.js` |
+| PostToolUse (`Edit\|Write\|MultiEdit`) | `post-file-edit.js` |
+| Stop | `notify-done.js` |
+| UserPromptSubmit · PreToolUse · Notification · Stop | `companion-events.js` |
+
+## 7. الرفيق
+
+```
+events.jsonl + requests.json
+   └► agent-events.js        يقرأ الجديد فقط
+      └► state-controller.js  يقرر الحالة
+         └► main.js           النافذة والقائمة
+            └► bridge.js      جسر محدود
+               └► app.js ► character.js ► animator.js ► scene.js
+```
+
+الحالات: جاهز، يفكر، يعمل، يكتب، ينتظر، نجح، خطأ، يحتاج تدخلك، نائم. النجاح لا يظهر إلا لمهمة رآها تعمل ثم اكتملت.
+
+## 7.1 الذاكرة (المرحلة 1)
+
+مجلد `.agent/memory/` يحفظ ما يتعلمه الوكيل. البيانات خاصة بالجهاز ولا تدخل git.
+
+```
+مراجعة BLOCKER أو فحص فاشل
+        │  memory-distiller.js (Haiku بلا أدوات، أو بلا نموذج للفحص)
+        ▼
+  lessons.jsonl ──(تكرر مرتين)──▶ proposals.json
+                                      │  أنت تعتمد أو ترفض في تبويب «الذاكرة»
+                                      ▼
+                               decisions.jsonl (موقّع)
+                                      │  أعلى 5 قواعد تطابق النطاق
+                    ┌─────────────────┴─────────────────┐
+                    ▼                                   ▼
+        requests-inbox.js (الجلسة)            worker.js (رسالة البناء)
+```
+
+| الملف | الدور |
+|---|---|
+| `.agent/tools/memory.js` | قراءة القرارات والتحقق من التوقيع، مطابقة النطاق، نص القواعد، قراءة وكتابة الدروس والاقتراحات |
+| `.agent/tools/memory-distiller.js` | يحوّل المراجعة المرفوضة أو الفحص الفاشل إلى درس، والدرس المتكرر إلى اقتراح |
+| `.agent/prompts/distill-rules.md` | القواعد الثابتة لنموذج الاستخلاص |
+| `.agent/ui/server.js` | الكاتب الوحيد للقرارات، وصاحب مفتاح التوقيع ورابط الجلسة |
+
+الضوابط:
+
+- الدروس لا تُرسل للوكيل أبداً. تُرسل القرارات الموقّعة فقط.
+- المفتاح في `~/.agent009/memory.key` خارج المشروع. السطر غير الموقّع يُتجاهل ويظهر عدده في اللوحة.
+- الموافقة على خطة أو قاعدة تحتاج رابط الجلسة الذي يطبعه الخادم في نافذته عند التشغيل.
+- القاعدة التي تذكر الدمج أو الدفع أو الإعدادات أو تجاوز فحص تُرفض.
+- القرار ينتهي بعد 90 يوماً افتراضياً، ويظهر عليه «لم تمنع التكرار» إن عاد خطؤه بعد اعتماده.
+- `route.js` يرفع صعوبة المهمة درجة واحدة إن كان ملفها صاحب درس متكرر.
+- `CLAUDE.md` لا يتغير، فالكاش يبقى ثابتاً.
+
+## 8. التشغيل
+
+| المطلوب | الأمر |
+|---|---|
+| لوحة التحكم | `node .agent/ui/server.js` ثم افتح الرابط المطبوع (فيه `?k=`) |
+| مراقبة الطلبات | `node .agent/tools/requests.js watch` |
+| الرفيق | `companion\start-companion.bat` |
+| معاينة الرفيق | `node companion/scripts/start.js --demo` |
+| تثبيت في مشروع | `install-agent.bat` |
+| خريطة الكود | `graphify update .` |
+
+بعد نسخة جديدة من المستودع: `npm install` داخل `companion/`.
+
+## 9. الاختبارات
+
+على Node 20:
+
+| المجموعة | التشغيل | النتيجة |
+|---|---|---|
+| الوكيل | `node .agent/ui/test/<ملف>.test.js` و`tests/` | 22 ملفاً ناجحاً |
+| الرفيق | `node companion/test/run-all.js` | 69 ناجحاً |
+
+على Node 8 تفشل اختبارات المتوازي و`runner-hardening`.
+
+## 10. ما بقي مفتوحاً
+
+1. **الموافقة محمية جزئياً:** نقطة الموافقة في اللوحة تحتاج رابط الجلسة، والقرارات موقّعة. لكن الوكيل يعمل بحساب Windows نفسه، فأمر متعمد يستطيع تعديل ملف الطلبات مباشرة أو قراءة المفتاح.
+2. **المسار المتوازي** لا يشغّل فحص الجودة ولا يعيد المحاولة.
+3. **فاحص التوافق** قواعده لمشروع SPFx، فعدّلها لكل مشروع تثبّته فيه.
+4. **إعداد Sandbox** يُحذف مع مجلده، وهو المتبقي من ملاحظة الشبكة المفعلة.
+5. **تحويل نماذج ثلاثية الأبعاد جديدة** لم تعد له أداة في المشروع. تُسترجع من git عند الحاجة.

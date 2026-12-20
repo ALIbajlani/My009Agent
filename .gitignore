@@ -1,0 +1,13 @@
+node_modules/
+graphify-out/
+.env
+.claude/settings.local.json
+
+# runtime state; agent.json and hooks.json are configuration and stay tracked
+.agent/state/*
+!.agent/state/agent.json
+!.agent/state/hooks.json
+
+# the agent's memory is per machine: decisions are signed with a key outside the project
+.agent/memory/*
+!.agent/memory/README.md

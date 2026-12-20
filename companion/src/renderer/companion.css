@@ -1,0 +1,112 @@
+/* The window is transparent: only the character, its bubble, and the tooltip are visible. */
+
+:root {
+  --bubble-bg: #ffffff;
+  --bubble-ink: #1d1b33;
+  --accent: #6c63ff;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --err: #dc2626;
+  --shadow: 0 6px 18px rgba(20, 16, 60, .28);
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  font: 13px/1.4 "Segoe UI", Tahoma, Arial, sans-serif;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Small speech bubble above the head. */
+#bubble {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%) scale(.6);
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: var(--bubble-bg);
+  color: var(--bubble-ink);
+  box-shadow: var(--shadow);
+  font-size: 17px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity .2s, transform .2s;
+  pointer-events: none;
+}
+#bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  left: 50%;
+  margin-left: -6px;
+  border: 6px solid transparent;
+  border-bottom: 0;
+  border-top-color: var(--bubble-bg);
+}
+#bubble.show { opacity: 1; transform: translateX(-50%) scale(1); }
+#bubble.think { color: var(--accent); }
+#bubble.alert { background: var(--warn); color: #fff; }
+#bubble.alert::after { border-top-color: var(--warn); }
+#bubble.error { background: var(--err); color: #fff; }
+#bubble.error::after { border-top-color: var(--err); }
+#bubble.success { background: var(--ok); color: #fff; }
+#bubble.success::after { border-top-color: var(--ok); }
+#bubble.sleep { color: #8a86b8; font-size: 14px; }
+
+/* Shown on hover: the state and the current task. */
+#tooltip {
+  position: fixed;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 12px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(22, 20, 40, .9);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  opacity: 0;
+  transition: opacity .15s;
+  pointer-events: none;
+}
+#tooltip.show { opacity: 1; }
+
+/* Small corner badges: no connection, or how many other tasks are running. */
+.badge {
+  position: fixed;
+  top: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: var(--shadow);
+  display: none;
+  pointer-events: none;
+}
+.badge.show { display: block; }
+#offline { inset-inline-start: 6px; background: var(--err); }
+#others { inset-inline-end: 6px; background: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  #bubble, #tooltip { transition: none; }
+}
