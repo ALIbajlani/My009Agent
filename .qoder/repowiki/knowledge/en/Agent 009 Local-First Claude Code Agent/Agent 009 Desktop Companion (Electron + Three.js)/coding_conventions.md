@@ -1,0 +1,5 @@
+- Every IPC handler in `main.js` first calls `fromOurWindow(event)` and then validates the payload type before acting, keeping the renderer untrusted.
+- Renderer-to-main messages use a `companion:` prefix on both sides (`companion:update`, `companion:interactive`, `companion:drag`, `companion:menu`, `companion:ready`, `companion:model-error`).
+- User-facing labels are centralized in lookup tables (`LABELS` in state-controller.js, `BUBBLES` in app.js) rather than inline strings, enabling consistent UI text across the overlay and tray menu.
+- Long-running timers (walk loop, tick, drag) are stored in module-level variables and cleared in `before-quit` / `endDrag` handlers to avoid leaks.
+- The renderer uses a per-frame `requestAnimationFrame` loop gated by `targetFps(anim)` so idle/sleeping states drop to 0–12 FPS while busy states run at 60.

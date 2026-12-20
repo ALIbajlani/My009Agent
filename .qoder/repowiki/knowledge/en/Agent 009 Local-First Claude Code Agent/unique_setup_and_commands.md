@@ -1,0 +1,1 @@
+Install into a target project with `install-agent.bat <path>` (runs `.agent/tools/install-agent.js`); start the control panel with `node .agent/ui/server.js`; launch the companion once via `companion/start-companion.bat`; run tests with `node .agent/ui/test/memory.test.js` and `node companion/test/run-all.js`.
