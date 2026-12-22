@@ -28,6 +28,7 @@ var SCHEDULER = require(path.join(AGENT, '.agent', 'tools', 'safe-scheduler.js')
 var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
 var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
 var POLICY = require(path.join(AGENT, '.agent', 'core', 'execution', 'policy.js'));
+var QUALITY = require(path.join(AGENT, '.agent', 'core', 'quality', 'quality-adapter.js'));
 var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
 var STATE = path.join(server.ROOT, '.agent', 'state');
 var REVIEW_LIMIT = POLICY.LIMITS.reviewLimit;
@@ -99,7 +100,8 @@ function buildResult(request, executionId, status, artifact, error, ctx) {
 }
 
 function failRequest(request, executionId, message, fields, ctx) {
-  var error = POLICY.failure(message);
+  var checkBlocked = Boolean(ctx && ctx.quality && ctx.quality.some(QUALITY.blocks));
+  var error = POLICY.failure(message, checkBlocked ? 'QUALITY_FAILED' : undefined);
   var extra = fields || {};
   extra.executionResult = buildResult(request, executionId, 'failed', null, error, ctx);
   return change(function () { return LIFE.fail(request, executionId, error, extra); });
@@ -293,19 +295,6 @@ function planTasks(id) {
   say('Draft created: ' + target + '. Review it and approve the request in the control panel.');
 }
 
-// Optional quality gate: a fixed, operator-selected test runner, never model-authored shell.
-function taskCheck(folder, request) {
-  if (!request.taskCheck) { return { code: 0, skipped: true }; }
-  var commands = { 'npm-test': ['npm', ['test', '--', '--runInBand']], 'node-test': [process.execPath, ['--test']] };
-  var cmd = commands[request.taskCheck];
-  if (!cmd) { return { code: 2, output: 'unsupported taskCheck (npm-test or node-test)' }; }
-  if (request.taskCheck === 'npm-test') { cmd = ['npm', ['test']]; }
-  var result = childProcess.spawnSync(cmd[0], cmd[1], {
-    cwd: folder, encoding: 'utf8', shell: false, timeout: 10 * 60 * 1000, maxBuffer: 4 * 1024 * 1024
-  });
-  return { code: result.status === null ? 1 : result.status, output: String(result.stdout || '') + String(result.stderr || '') + (result.error ? result.error.message : '') };
-}
-
 // ---------- commands ----------
 
 function previewSchedule(id) {
@@ -412,30 +401,26 @@ function runOnce() {
       recordUsage(request.id, steps ? 'task-retry:' + step.id : 'build-retry', model, run.usage);
     }
     if (run.code === 0 && steps && request.taskCheck) {
-      var check = taskCheck(folder, request);
-      var checkLog = path.join(STATE, 'runs', request.id + '-' + step.id + '-check.log');
-      ensureDir(path.dirname(checkLog));
-      fs.writeFileSync(checkLog, check.output || '', 'utf8');
-      if (check.code !== 0) {
-        monitorEvent(request.id, step.id, model, 'quality.failed', 'Quality gate returned ' + check.code);
+      var checkOptions = { check: request.taskCheck, cwd: folder, name: 'taskCheck:' + step.id,
+        logPath: path.join(STATE, 'runs', request.id + '-' + step.id + '-check.log') };
+      var check = QUALITY.run(checkOptions);
+      if (QUALITY.blocks(check)) {
+        monitorEvent(request.id, step.id, model, 'quality.failed', 'Quality check: ' + check.status);
         say('Quality gate failed for ' + step.id + '.');
         learn('check', DISTILL.checkFailed.bind(null, request, step, check.output));
-        if (ROUTE.escalate(model) !== model) {
-          model = ROUTE.escalate(model);
-          var repairPrompt = prompt + '\nQuality gate failed. Repair this task without undoing previous work. Test output:\n' + (check.output || '').slice(-8000);
+        var repairModel = POLICY.repairModel(model, check);
+        if (repairModel) {
+          model = repairModel;
           var repairLog = path.join(STATE, 'runs', request.id + '-' + step.id + '-repair.log');
-          run = runClaude(repairPrompt, folder, repairLog, model, BUILD_RULES_FILE);
+          run = runClaude(POLICY.repairPrompt(prompt, check.output), folder, repairLog, model, BUILD_RULES_FILE);
           recordUsage(request.id, 'task-repair:' + step.id, model, run.usage);
           entry.attempts++;
           entry.usageRefs.push('task-repair:' + step.id);
-          if (run.code === 0) {
-            check = taskCheck(folder, request);
-            fs.writeFileSync(checkLog, check.output || '', 'utf8');
-          }
+          if (run.code === 0) { check = QUALITY.run(checkOptions); }
         }
-        if (run.code === 0 && check.code !== 0) { run.code = check.code; }
+        if (run.code === 0 && QUALITY.blocks(check)) { run.code = check.exitCode || 1; }
       }
-      ctx.quality.push({ name: 'taskCheck:' + step.id, status: check.code === 0 ? 'PASS' : 'FAIL', exitCode: check.code, logPath: checkLog });
+      ctx.quality.push(QUALITY.row(check));
     }
     entry.model = model;
     entry.status = run.code === 0 ? 'completed' : 'failed';
@@ -493,7 +478,7 @@ async function parallelBuild(id) {
   var ASYNC = require('./async-claude-runner.js');
   var executionId = LIFE.newExecutionId();
   request = change(function () { return LIFE.start(request, executionId, {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace}); });
-  var ctx = { strategy: 'parallel', startedAt: new Date().toISOString(), tasks: [] };
+  var ctx = { strategy: 'parallel', startedAt: new Date().toISOString(), tasks: [], quality: [] };
   var result = null;
   var failure = null;
   var commit = '';
@@ -529,6 +514,35 @@ async function parallelBuild(id) {
           entry.usageRefs.push('parallel'+suffix+':'+task.id);
           if (parsed.isError) run.code = 1;
           model = run.code === 0 ? null : POLICY.retryModel(model, entry.attempts);
+        }
+        // The same check as the serial build, run in this task's worktree before it is committed.
+        // shortcut: the check runs synchronously, so the other task's output waits for it; make it
+        // async when checks take minutes.
+        if (run.code === 0 && request.taskCheck) {
+          var checkOptions = { check: request.taskCheck, cwd: dir, depsFrom: folder, name: 'taskCheck:' + task.id,
+            logPath: path.join(STATE, 'runs', id + '-' + task.id + '-check.log') };
+          var check = QUALITY.run(checkOptions);
+          if (QUALITY.blocks(check)) {
+            monitorEvent(id, task.id, entry.model, 'quality.failed', 'Quality check: ' + check.status);
+            learn('check', DISTILL.checkFailed.bind(null, request, task, check.output));
+            var repairModel = POLICY.repairModel(entry.model, check);
+            if (repairModel) {
+              entry.attempts++;
+              entry.model = repairModel;
+              entry.usageRefs.push('parallel-repair:' + task.id);
+              try {
+                run = await ASYNC.run(asyncClaudeOptions({cwd:dir, rulesFile:BUILD_RULES_FILE, model:repairModel,
+                  prompt:POLICY.repairPrompt(prompt, check.output),
+                  logFile:path.join(STATE,'runs',id+'-'+task.id+'-parallel-repair.log'), timeoutMs:POLICY.LIMITS.runTimeoutMs}));
+              } catch (err) { run = {code:1, stdout:'', stderr:err.message}; }
+              var repaired = parseResult(run.stdout || '');
+              recordUsage(id, 'parallel-repair:' + task.id, repairModel, repaired.usage);
+              if (repaired.isError) run.code = 1;
+              if (run.code === 0) { check = QUALITY.run(checkOptions); }
+            }
+            if (run.code === 0 && QUALITY.blocks(check)) { run.code = check.exitCode || 1; }
+          }
+          ctx.quality.push(QUALITY.row(check));
         }
         entry.status = run.code === 0 ? 'completed' : 'failed';
         monitorEvent(id,task.id,entry.model,run.code === 0 ? 'task.completed':'task.failed','Exit '+run.code);
@@ -664,6 +678,7 @@ if (require.main === module) {
       sharesPlanAndMemoryRules: true,
       retriesWithStrongerModel: POLICY.LIMITS.escalationRetries,
       cleansWorkspace: true,
+      runsTaskCheckPerTask: true,
       stagedIntegrationAvailable: typeof integration.run === 'function',
       asyncClaudeAvailable: typeof asyncRunner.run === 'function',
       worktreeGuardAvailable: typeof guard.check === 'function',

@@ -235,7 +235,16 @@ events.jsonl + requests.json
 - نتيجة تنفيذ موحّدة (`executionResult`) تُحفظ مع الطلب، في النجاح والفشل.
 - بعد البناء المتوازي تُحذف مجلدات العمل المؤقتة وفروع `agent009/*`، ويبقى فرع الطلب `agent/<id>`.
 
-المسار المتوازي ما زال لا يشغّل فحص الجودة؛ هذا للمرحلة 01D.
+## 7.4 فحص الجودة الموحّد (V2، المرحلة 01D)
+
+المساران يشغّلان الفحص نفسه من `.agent/core/quality/quality-adapter.js` عندما يحمل الطلب `taskCheck`:
+
+- `npm-test` يشغّل `npm test`، و`node-test` يشغّل `node --test`. الأمر ثابت ولا يكتبه النموذج.
+- النتيجة واحدة من خمس: `PASS`، `FAIL`، `SKIPPED`، `NOT_APPLICABLE`، `ERROR`. الفحص الذي لم يُشغَّل (`SKIPPED`) لا يُحسب نجاحاً.
+- `FAIL` و`ERROR` يوقفان المهمة. عند `FAIL` تُجرى محاولة إصلاح واحدة بنموذج أقوى ثم يُعاد الفحص.
+- في البناء المتوازي يعمل الفحص داخل مجلد عمل المهمة قبل حفظها، ويستعمل `node_modules` المشروع الأصلي.
+- نتيجة كل مهمة تُحفظ في `executionResult.quality`، وسجلّ الفحص في `.agent/state/runs/<id>-<task>-check.log`.
+- البناء الذي أوقفه الفحص يحمل رمز الخطأ `QUALITY_FAILED`.
 
 ## 8. التشغيل
 
@@ -256,7 +265,7 @@ events.jsonl + requests.json
 
 | المجموعة | التشغيل | النتيجة |
 |---|---|---|
-| الوكيل | `node .agent/ui/test/<ملف>.test.js` و`tests/` | 24 ملفاً ناجحاً، مع `tests/contracts` و`tests/state-machine` |
+| الوكيل | `node .agent/ui/test/<ملف>.test.js` و`tests/` | 25 ملفاً ناجحاً، مع `tests/contracts` و`tests/state-machine` |
 | الرفيق | `node companion/test/run-all.js` | 69 ناجحاً |
 
 على Node 8 تفشل اختبارات المتوازي و`runner-hardening`.

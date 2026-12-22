@@ -40,6 +40,18 @@ function retryModel(model, attemptsDone) {
   return next === model ? null : next;
 }
 
+// The model that repairs a task whose quality check failed, or null. Only a FAIL is repaired: an
+// ERROR (unknown check, time limit, could not start) is not something a model can fix in the code.
+function repairModel(model, check) {
+  if (check.status !== 'FAIL') { return null; }
+  var next = ROUTE.escalate(model);
+  return next === model ? null : next;
+}
+
+function repairPrompt(prompt, checkOutput) {
+  return prompt + '\nQuality gate failed. Repair this task without undoing previous work. Test output:\n' + String(checkOutput || '').slice(-8000);
+}
+
 // A failure in the shape of the error contract.
 function failure(message, code) {
   return { code: code || 'WORKSPACE_ERROR', message: String(message || 'build failed').slice(0, 1900), phase: 'build',
@@ -78,4 +90,4 @@ function executionResult(input) {
 }
 
 module.exports = { LIMITS: LIMITS, planFileOf: planFileOf, planReference: planReference, memoryBlock: memoryBlock,
-  retryModel: retryModel, failure: failure, executionResult: executionResult };
+  retryModel: retryModel, repairModel: repairModel, repairPrompt: repairPrompt, failure: failure, executionResult: executionResult };

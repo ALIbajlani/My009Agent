@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+// Tests for V2 phase 01D: one quality adapter for the serial and the parallel build.
+//
+//   node .agent/ui/test/quality.test.js
+'use strict';
+
+var assert = require('assert');
+var fs = require('fs');
+var os = require('os');
+var path = require('path');
+var crypto = require('crypto');
+var childProcess = require('child_process');
+
+var HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-quality-home-'));
+process.env.USERPROFILE = HOME;
+process.env.HOME = HOME;
+
+var AGENT = path.resolve(__dirname, '..', '..');
+var WORKER = path.join(AGENT, 'tools', 'worker.js');
+var FAKE_CLAUDE = path.join(__dirname, 'fake-claude.js');
+var QUALITY = require(path.join(AGENT, 'core', 'quality', 'quality-adapter.js'));
+var ROUTE = require(path.join(AGENT, 'tools', 'route.js'));
+var MODERN = Number(process.versions.node.split('.')[0]) >= 18;
+
+var PLAN = { tasks: [
+  { id: 'header', text: 'Fix the typo in the header text.', dependsOn: [], affectedFiles: ['header.txt'] },
+  { id: 'footer', text: 'Fix the typo in the footer text.', dependsOn: [], affectedFiles: ['footer.txt'] }
+] };
+// Passes only where a task has run: the files do not exist in the project before the build.
+var CHECK_BUILT = 'var fs=require("fs");process.exit(["header.txt","footer.txt","built.txt"].some(function(f){return fs.existsSync(f);})?0:1);';
+
+function git(cwd, args) {
+  return childProcess.spawnSync('git', args, { cwd: cwd, encoding: 'utf8' });
+}
+
+// A folder with a package.json whose test script is the given node code.
+function projectWith(testCode) {
+  var dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-quality-project-')));
+  fs.writeFileSync(path.join(dir, 'check.js'), testCode, 'utf8');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { test: 'node check.js' } }), 'utf8');
+  return dir;
+}
+
+// An agent root and a git project with an approved request, a task plan, and a quality check.
+function newWorld(testCode) {
+  var root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-quality-root-'));
+  fs.mkdirSync(path.join(root, '.agent'));
+  fs.mkdirSync(path.join(root, '.agent', 'state'));
+  var project = projectWith(testCode);
+  var planText = JSON.stringify(PLAN, null, 2);
+  fs.writeFileSync(path.join(project, 'PLAN.md'), '# Plan\n', 'utf8');
+  fs.writeFileSync(path.join(project, 'TASKS.json'), planText, 'utf8');
+  git(project, ['init', '-q']);
+  git(project, ['add', '-A']);
+  git(project, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'plan']);
+  var file = path.join(root, '.agent', 'state', 'requests.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'req-q', kind: 'project', name: 'demo', text: 'Goal: demo', status: 'approved',
+    folder: project, createdAt: '2026-12-01T00:00:00.000Z', result: '', taskPlanFile: 'TASKS.json', taskCheck: 'npm-test',
+    taskPlanHash: crypto.createHash('sha256').update(planText).digest('hex') }], null, 2), 'utf8');
+  return { root: root, project: project, file: file, calls: path.join(root, 'calls.log') };
+}
+
+function worker(w, args, extraEnv) {
+  return childProcess.spawnSync(process.execPath, [WORKER].concat(args), {
+    env: Object.assign({}, process.env, { AGENT_ROOT: w.root, CLAUDE_BIN: 'node "' + FAKE_CLAUDE + '"', FAKE_CALL_LOG: w.calls }, extraEnv || {}),
+    encoding: 'utf8', timeout: 180000
+  });
+}
+
+function parallel(w) {
+  return worker(w, ['parallel-build', 'req-q'], { CLAUDE_BIN: process.execPath, CLAUDE_BIN_PREFIX: JSON.stringify([FAKE_CLAUDE]) });
+}
+
+function stored(w) { return JSON.parse(fs.readFileSync(w.file, 'utf8'))[0]; }
+function statuses(record) { return record.executionResult.quality.map(function (q) { return q.status; }); }
+
+// ---------- tests ----------
+
+var tests = [];
+function test(name, fn, modernOnly) { tests.push({ name: name, fn: fn, modernOnly: modernOnly }); }
+
+test('a check that was not asked for is skipped, and skipped is not passed', function () {
+  var skipped = QUALITY.run({ check: '', cwd: os.tmpdir(), name: 'taskCheck' });
+  assert.strictEqual(skipped.status, 'SKIPPED');
+  assert.strictEqual(QUALITY.passed(skipped), false);
+  assert.strictEqual(QUALITY.blocks(skipped), false);
+  assert.strictEqual(QUALITY.run({ check: 'npm-test', cwd: os.tmpdir(), name: 'taskCheck', engineering: false }).status, 'NOT_APPLICABLE');
+});
+
+test('an unknown check is an error, and it blocks', function () {
+  var result = QUALITY.run({ check: 'make-test', cwd: os.tmpdir(), name: 'taskCheck' });
+  assert.strictEqual(result.status, 'ERROR');
+  assert.strictEqual(QUALITY.blocks(result), true);
+});
+
+test('npm-test passes or fails by the exit code of the project tests, and writes the log', function () {
+  var good = projectWith('console.log("all good");');
+  var log = path.join(good, 'logs', 'check.log');
+  var pass = QUALITY.run({ check: 'npm-test', cwd: good, name: 'taskCheck:a', logPath: log });
+  assert.strictEqual(pass.status, 'PASS', pass.output);
+  assert.strictEqual(pass.exitCode, 0);
+  assert.ok(fs.readFileSync(log, 'utf8').indexOf('all good') !== -1);
+  assert.deepStrictEqual(QUALITY.row(pass), { name: 'taskCheck:a', status: 'PASS', exitCode: 0, logPath: log });
+
+  var fail = QUALITY.run({ check: 'npm-test', cwd: projectWith('process.exit(3);'), name: 'taskCheck:a' });
+  assert.strictEqual(fail.status, 'FAIL');
+  assert.notStrictEqual(fail.exitCode, 0);
+  assert.strictEqual(QUALITY.blocks(fail), true);
+});
+
+test('a check that runs past its time limit is an error', function () {
+  var slow = projectWith('setTimeout(function(){}, 30000);');
+  var result = QUALITY.run({ check: 'npm-test', cwd: slow, name: 'taskCheck', timeoutMs: 1500 });
+  assert.strictEqual(result.status, 'ERROR');
+});
+
+test('node-test runs the test files of the project', function () {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-quality-node-'));
+  fs.writeFileSync(path.join(dir, 'sum.test.js'), 'require("node:test")("adds", function () { require("assert").strictEqual(1 + 1, 2); });', 'utf8');
+  assert.strictEqual(QUALITY.run({ check: 'node-test', cwd: dir, name: 'taskCheck' }).status, 'PASS');
+}, true);
+
+test('a serial build records a passing check for each task', function () {
+  var w = newWorld(CHECK_BUILT);
+  var out = worker(w, ['run-once']);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  assert.deepStrictEqual(statuses(stored(w)), ['PASS', 'PASS']);
+});
+
+test('a build without a task plan records the check as skipped, not passed', function () {
+  var w = newWorld('process.exit(1);');
+  var list = JSON.parse(fs.readFileSync(w.file, 'utf8'));
+  delete list[0].taskPlanFile;
+  delete list[0].taskPlanHash;
+  fs.writeFileSync(w.file, JSON.stringify(list), 'utf8');
+  var out = worker(w, ['run-once']);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  assert.deepStrictEqual(statuses(stored(w)), ['SKIPPED']);
+});
+
+test('a parallel build runs the same check inside each task worktree', function () {
+  var w = newWorld(CHECK_BUILT);
+  var out = parallel(w);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  var record = stored(w);
+  assert.strictEqual(record.status, 'built');
+  assert.deepStrictEqual(statuses(record), ['PASS', 'PASS']);
+  assert.ok(fs.existsSync(path.join(w.root, '.agent', 'state', 'runs', 'req-q-header-check.log')));
+}, true);
+
+test('a failing check stops both builds the same way, after one repair attempt', function () {
+  var first = ROUTE.route({ kind: 'build', text: PLAN.tasks[0].text, affectedFiles: PLAN.tasks[0].affectedFiles }).model;
+  var repair = ROUTE.escalate(first);
+
+  var serial = newWorld('process.exit(1);');
+  assert.notStrictEqual(worker(serial, ['run-once']).status, 0);
+  var one = stored(serial);
+  assert.strictEqual(one.status, 'failed');
+  assert.strictEqual(statuses(one)[0], 'FAIL');
+  assert.strictEqual(one.error.code, 'QUALITY_FAILED');
+  assert.ok(fs.readFileSync(serial.calls, 'utf8').indexOf('model=' + repair) !== -1, 'serial repair with a stronger model');
+
+  var par = newWorld('process.exit(1);');
+  assert.notStrictEqual(parallel(par).status, 0);
+  var two = stored(par);
+  assert.strictEqual(two.status, 'failed');
+  assert.strictEqual(statuses(two)[0], 'FAIL');
+  assert.strictEqual(two.error.code, 'QUALITY_FAILED');
+  assert.ok(fs.readFileSync(par.calls, 'utf8').indexOf('model=' + repair) !== -1, 'parallel repair with a stronger model');
+  assert.strictEqual(two.executionResult.workspace.cleaned, true);
+}, true);
+
+// ---------- runner ----------
+
+var failures = 0;
+var skippedCount = 0;
+tests.forEach(function (t) {
+  if (t.modernOnly && !MODERN) { skippedCount++; console.log('SKIP  ' + t.name + ' (needs Node 18 or newer)'); return; }
+  try {
+    t.fn();
+    console.log('PASS  ' + t.name);
+  } catch (err) {
+    failures++;
+    console.log('FAIL  ' + t.name + '\n      ' + String(err.message).split('\n').slice(0, 4).join('\n      '));
+  }
+});
+console.log('\n' + (tests.length - failures - skippedCount) + ' passed, ' + failures + ' failed' + (skippedCount ? ', ' + skippedCount + ' skipped' : ''));
+process.exitCode = failures ? 1 : 0;
