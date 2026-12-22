@@ -129,6 +129,44 @@ test('status shows where a request is, and recover leaves a healthy state alone'
   assert.strictEqual(status.workerAlive, null);
 });
 
+test('a budget counts model calls, warns near the limit, and has no limit unless one is set', function () {
+  var BUDGET = require(path.join(AGENT, 'core', 'budget', 'budget.js'));
+  var calls = function (n) { var list = []; while (list.length < n) { list.push({ phase: 'build' }); } return list; };
+  assert.strictEqual(BUDGET.check({ usage: calls(500) }).state, 'ok', 'no limit by default');
+  assert.strictEqual(BUDGET.check({ usage: calls(7), budget: { maxModelCalls: 10 } }).state, 'ok');
+  assert.strictEqual(BUDGET.check({ usage: calls(8), budget: { maxModelCalls: 10 } }).state, 'warning');
+  var over = BUDGET.check({ usage: calls(10), budget: { maxModelCalls: 10 } });
+  assert.strictEqual(over.state, 'exceeded');
+  assert.ok(/10 of 10/.test(over.reason), over.reason);
+  assert.strictEqual(BUDGET.check({ usage: calls(3), budget: { maxModelCalls: 'many' } }).state, 'ok', 'a bad limit is no limit');
+  assert.strictEqual(BUDGET.check({ usage: calls(3) }, { maxModelCalls: 2 }).state, 'exceeded', 'the default for all requests');
+  assert.strictEqual(BUDGET.check({ usage: calls(3), budget: { maxModelCalls: 0 } }, { maxModelCalls: 2 }).state, 'ok', '0 on a request lifts the default');
+});
+
+test('a build that reaches its budget pauses before the next task, and continues when the budget is raised', function () {
+  var w = newWorld();
+  assert.strictEqual(worker(w, ['budget', 'req-r', '1']).status, 0);
+  assert.notStrictEqual(worker(w, ['budget', 'req-r', 'lots']).status, 0);
+  var out = worker(w, ['run-once']);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  var paused = stored(w);
+  assert.strictEqual(paused.executionStatus, 'paused');
+  assert.deepStrictEqual(paused.completedTasks, ['header']);
+  assert.ok(/1 of 1/.test(paused.budgetStop), String(paused.budgetStop));
+  var events = fs.readFileSync(path.join(w.root, '.agent', 'state', 'worker-monitor.jsonl'), 'utf8');
+  assert.ok(events.indexOf('budget.exceeded') !== -1);
+
+  worker(w, ['resume', 'req-r']);
+  assert.strictEqual(stored(w).executionStatus, 'paused', 'the same budget stops it again');
+  assert.strictEqual(promptsWith(w, 'Subtask 2/2'), 0);
+
+  assert.strictEqual(worker(w, ['budget', 'req-r', '0']).status, 0);
+  var resumed = worker(w, ['resume', 'req-r']);
+  assert.strictEqual(resumed.status, 0, resumed.stdout + resumed.stderr);
+  assert.strictEqual(stored(w).status, 'built');
+  assert.ok(!stored(w).budgetStop);
+});
+
 test('the panel pauses and cancels a request through the worker, and refuses an unknown action', function () {
   var w = newWorld();
   process.env.AGENT_ROOT = w.root;

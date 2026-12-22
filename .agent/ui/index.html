@@ -440,6 +440,12 @@ function detailBlock(r) {
   if (r.executionStatus === 'interrupted' && r.interruptionEvidence) {
     parts.push('<div class="muted">سبب الانقطاع: ' + esc(r.interruptionEvidence.detail || r.interruptionEvidence.reason) + '</div>');
   }
+  if (r.budget && r.budget.maxModelCalls) {
+    parts.push('<div class="muted">الميزانية: ' + esc((r.usage || []).length) + ' من ' + esc(r.budget.maxModelCalls) + ' استدعاء للنموذج</div>');
+  }
+  if (r.budgetStop && r.executionStatus === 'paused') {
+    parts.push('<div><span class="badge warn">توقف: بلغ الميزانية</span> <span class="muted">ارفعها بالأمر <code>worker.js budget ' + esc(r.id) + ' &lt;عدد&gt;</code> ثم استكمل البناء.</span></div>');
+  }
   if ((r.completedTasks || []).length && r.status !== 'done') {
     parts.push('<div class="muted">المهام المنجزة: <code>' + esc(r.completedTasks.join(', ')) + '</code></div>');
   }

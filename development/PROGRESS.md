@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 60% (9 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05; PHASE 04 skipped by the user; a first slice of PHASE 08 is done and not counted)
+Overall V2: 67% (10 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06; PHASE 04 skipped by the user; a first slice of PHASE 08 is done and not counted)
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -183,9 +183,17 @@ Notes:
 - Smaller than the plan: no nine-stage engine, no hook change, no coverage tool (D-062 to D-066). Report: `development/reports/PHASE-05-REPORT.md`.
 - Status: COMPLETED.
 
+### PHASE 06 — Budget (2026-12-22)
+- New `.agent/core/budget/budget.js`: a request may have a limit on model calls (`budget.maxModelCalls`, or `.agent/state/budget.json` for all requests). No limit by default.
+- A serial build that reaches its budget pauses before the next task, records `budgetStop`, and writes a `budget.exceeded` event; `budget.warning` at 80%.
+- `worker.js budget <id> <calls>` sets or lifts the limit. The request card shows the budget.
+- 2 new cases in `.agent/ui/test/recovery.test.js` (8 in all).
+- Only the budget was built. Context builder, routing history and plan impact analysis were left out (D-067 to D-070). Report: `development/reports/PHASE-06-REPORT.md`.
+- Status: COMPLETED (reduced scope).
+
 ## Next phase (not started)
 
-PHASE 06 — Context, routing, budget. It needs its own approval.
+PHASE 07 — Memory phase 2. It needs its own approval.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

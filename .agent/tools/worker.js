@@ -33,6 +33,7 @@ var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
 var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
 var POLICY = require(path.join(AGENT, '.agent', 'core', 'execution', 'policy.js'));
 var QUALITY = require(path.join(AGENT, '.agent', 'core', 'quality', 'quality-adapter.js'));
+var BUDGET = require(path.join(AGENT, '.agent', 'core', 'budget', 'budget.js'));
 var PROFILES = require(path.join(AGENT, '.agent', 'core', 'quality', 'profiles.js'));
 var REVIEW = require(path.join(AGENT, '.agent', 'core', 'review', 'review-result.js'));
 var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
@@ -391,6 +392,15 @@ function cancelRequest(id, reason) {
   say('Cancelled ' + id + '.' + (request.branch ? ' The branch ' + request.branch + ' is kept; delete it in git if you do not need it.' : ''));
 }
 
+// Sets how many model calls a request may make. 0 means no limit.
+function setBudget(id, value) {
+  var calls = Number(value);
+  if (!/^\d+$/.test(String(value)) || calls > 100000) { die('Usage: node .agent/tools/worker.js budget <id> <model calls, 0 for no limit>', 1); }
+  var request = findRequest(id);
+  update(id, { budget: { maxModelCalls: calls } });
+  say('Budget of ' + id + ': ' + (calls ? calls + ' model calls' : 'no limit') + '. Used so far: ' + (request.usage || []).length + '.');
+}
+
 function showStatus(id) {
   var r = findRequest(id);
   console.log(JSON.stringify({ id: r.id, status: r.status, workflowStatus: r.workflowStatus, executionStatus: r.executionStatus,
@@ -492,6 +502,17 @@ function build(request, resuming) {
       say('Paused ' + request.id + ' before ' + step.id + '. Continue with: node .agent/tools/worker.js resume ' + request.id);
       return;
     }
+    var budget = BUDGET.check(now, BUDGET.defaults(STATE));
+    if (budget.state === 'exceeded') {
+      change(function () { return LIFE.pause(now); });
+      update(request.id, { budgetStop: budget.reason });
+      monitorEvent(request.id, 'request', null, 'budget.exceeded', budget.reason);
+      say('Paused ' + request.id + ' before ' + step.id + ': budget reached (' + budget.reason + '). Raise it with: node .agent/tools/worker.js budget ' +
+        request.id + ' <calls>, then resume.');
+      return;
+    }
+    if (budget.state === 'warning') { monitorEvent(request.id, 'request', null, 'budget.warning', budget.reason); }
+    if (now.budgetStop) { update(request.id, { budgetStop: '' }); }
     var prompt = steps ? [
       'This is an approved subtask of request ' + request.id + '. Not a new request.',
       POLICY.planReference(request),
@@ -833,9 +854,10 @@ if (require.main === module) {
   else if (command === 'pause' && args[1]) { requestPause(args[1]); }
   else if (command === 'cancel' && args[1]) { cancelRequest(args[1], args[2]); }
   else if (command === 'status' && args[1]) { showStatus(args[1]); }
+  else if (command === 'budget' && args[1]) { setBudget(args[1], args[2]); }
   else if (command === 'finish' && args[1]) { finish(args[1]); }
   else {
-    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | review <id> | finish <id> | recover | resume <id> | pause <id> | cancel <id> [reason] | status <id>');
+    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | review <id> | finish <id> | recover | resume <id> | pause <id> | budget <id> <calls> | cancel <id> [reason] | status <id>');
     process.exit(1);
   }
 }
