@@ -28,7 +28,10 @@ function planReference(request) {
 function memoryBlock(request, folder, step) {
   try {
     var files = (step && step.affectedFiles) || [];
-    var block = MEMORY.rulesBlock(MEMORY.activeRules({ kinds: [request.kind], projects: [folder], files: files, filesUnknown: !files.length }));
+    var rules = MEMORY.activeRules({ kinds: [request.kind], projects: [folder], files: files, filesUnknown: !files.length });
+    var block = MEMORY.rulesBlock(rules);
+    // A count that cannot be written must not stop a build.
+    if (block) { try { MEMORY.recordUse(rules); } catch (err) { /* information only */ } }
     return block ? '\n\n' + block : '';
   } catch (err) { return ''; }
 }

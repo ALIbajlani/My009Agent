@@ -239,6 +239,9 @@ test('the worker gives the build the approved rules, and learns from a blocking 
   var prompts = fs.readFileSync(log, 'utf8');
   assert.ok(prompts.indexOf('Write tests before code') !== -1, 'rule in the build message');
   assert.strictEqual(prompts.indexOf('Only for updates'), -1);
+  var seen = w.server.buildState().memory.decisions;
+  assert.strictEqual(seen.filter(function (d) { return d.rule === 'Write tests before code'; })[0].used, 1, 'the use is counted');
+  assert.strictEqual(seen.filter(function (d) { return d.rule === 'Only for updates'; })[0].used, 0);
 
   var decisionsBefore = fs.readFileSync(memoryFile(w.root, 'decisions.jsonl'), 'utf8');
   var review = run(WORKER, w.root, ['review', 'req-w'], { STUB_VERDICT: 'VERDICT: BLOCKER', FAKE_LESSONS: CSS_LESSON });
@@ -287,6 +290,35 @@ test('the installer does not copy the memory into another project', function () 
 });
 
 // ---------- runner ----------
+
+test('a rule can be renewed before or after it expires, but not after it was revoked', function () {
+  var w = newRoot();
+  var rule = w.server.addDecision({ rule: 'Short rule', scope: { kind: 'any' }, days: 1 });
+  var later = Date.now() + 2 * 86400000;
+  assert.strictEqual(MEMORY.decisions(later).active.length, 0, 'expired');
+  w.server.renewDecision(rule.id, { days: 30 });
+  var renewed = MEMORY.decisions(later).active[0];
+  assert.strictEqual(renewed.id, rule.id);
+  assert.strictEqual(renewed.approved_at, rule.approved_at, 'the first approval date is kept');
+  assert.strictEqual(MEMORY.decisions().invalid, 0, 'the renewal is signed');
+  assert.throws(function () { w.server.renewDecision(rule.id, { days: 0 }); });
+  assert.throws(function () { w.server.renewDecision('dec-none', {}); });
+  w.server.revokeDecision(rule.id);
+  assert.throws(function () { w.server.renewDecision(rule.id, {}); });
+});
+
+test('rule use is counted per rule, and a broken count file counts as no use', function () {
+  var w = newRoot();
+  var a = w.server.addDecision({ rule: 'Rule a', scope: { kind: 'any' } });
+  MEMORY.recordUse([a]);
+  MEMORY.recordUse([a, { id: 'dec-other' }]);
+  assert.strictEqual(MEMORY.stats()[a.id].used, 2);
+  assert.ok(MEMORY.stats()[a.id].last_used);
+  fs.writeFileSync(memoryFile(w.root, 'stats.json'), 'not json', 'utf8');
+  assert.deepStrictEqual(MEMORY.stats(), {});
+  MEMORY.recordUse([a]);
+  assert.strictEqual(MEMORY.stats()[a.id].used, 1);
+});
 
 var failures = 0;
 tests.reduce(function (chain, t) {

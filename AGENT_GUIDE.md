@@ -393,6 +393,7 @@ Safeguards:
 - Decisions are signed with a key in `~/.agent009/memory.key`, outside the project. A line written to `decisions.jsonl` any other way is ignored and counted in the panel. Direct `Edit` and `Write` to that file are also denied in `.claude/settings.json`.
 - Approving a plan or a rule needs the session link that the panel prints in its own window when it starts (`http://127.0.0.1:4317/?k=…`). Open the panel from that link. The link changes at each start.
 - Limit: the agent runs as the same Windows user. A deliberate shell command could read the key or start another panel. The safeguards stop accidents and casual self-approval, not a determined process.
+- The memory tab shows how often each rule was given to a build. A rule that ends within two weeks, or has ended, has a renew button (90 more days); a revoked rule is added again instead.
 - The installer does not copy `.agent/memory/` to other projects.
 
 To learn again from a recorded review by hand: `node .agent/tools/memory-distiller.js <request-id>`.

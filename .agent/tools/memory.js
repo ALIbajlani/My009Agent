@@ -5,7 +5,8 @@
 //                    signature is ignored, so writing to the file directly changes nothing.
 //   lessons.jsonl    what blocking reviews and failed checks taught. Never shown to the agent as rules.
 //   proposals.json   rules suggested from repeated lessons, waiting for the user's decision.
-// This module reads all three, and writes lessons and proposals only.
+//   stats.json       how often each approved rule was given to a build. Information only.
+// This module reads all of them, and writes lessons, proposals and stats only.
 'use strict';
 
 var fs = require('fs');
@@ -174,6 +175,28 @@ function proposals() {
 function saveProposals(list) { writeAtomic('proposals.json', JSON.stringify(list, null, 2) + '\n'); }
 
 // True when one of these files already caused the same failure twice or more.
+// ---------- use of the rules ----------
+
+// { <decision id>: { used, last_used } }. A missing or broken file means no recorded use.
+function stats() {
+  try {
+    var data = JSON.parse(fs.readFileSync(file('stats.json'), 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch (err) { return {}; }
+}
+
+// Counts one use of each rule that was given to a build.
+function recordUse(rules) {
+  if (!rules || !rules.length) { return; }
+  var data = stats();
+  var now = new Date().toISOString();
+  rules.forEach(function (rule) {
+    var entry = data[rule.id] || { used: 0 };
+    data[rule.id] = { used: (Number(entry.used) || 0) + 1, last_used: now };
+  });
+  writeAtomic('stats.json', JSON.stringify(data, null, 2));
+}
+
 function repeatedLessonFor(files) {
   return lessons().some(function (l) { return l.occurrences >= 2 && l.files_pattern && fileMatches(l.files_pattern, files); });
 }
@@ -182,5 +205,5 @@ module.exports = {
   KINDS: KINDS, FILES_PATTERN: FILES_PATTERN, file: file, keyFile: keyFile, readKey: readKey, sign: sign,
   oneLine: oneLine, cleanRule: cleanRule, cleanScope: cleanScope, decisions: decisions, activeRules: activeRules,
   rulesBlock: rulesBlock, lessons: lessons, saveLessons: saveLessons, proposals: proposals,
-  saveProposals: saveProposals, repeatedLessonFor: repeatedLessonFor
+  saveProposals: saveProposals, repeatedLessonFor: repeatedLessonFor, stats: stats, recordUse: recordUse
 };

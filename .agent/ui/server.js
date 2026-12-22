@@ -359,6 +359,18 @@ function revokeDecision(id) {
     approved_at: match.approved_at, expires_at: match.expires_at, status: 'revoked' });
 }
 
+// A renewal is a new signed line for the same id with a later end date. A rule that expired
+// can be renewed; a revoked rule cannot, the user adds it again.
+function renewDecision(id, body) {
+  var days = !body || body.days === undefined || body.days === '' ? DEFAULT_DAYS : Number(body.days);
+  if (!(days >= 1 && days <= MAX_DAYS)) { throw httpError(400, 'مدة الصلاحية بين 1 و ' + MAX_DAYS + ' يوماً'); }
+  var match = MEMORY.decisions().all.filter(function (d) { return d.id === id; })[0];
+  if (!match) { throw httpError(404, 'القرار غير موجود'); }
+  if (match.status !== 'active') { throw httpError(409, 'القرار ملغى. أضفه من جديد.'); }
+  appendDecision({ id: match.id, scope: match.scope, rule: match.rule, rationale: match.rationale, source: match.source,
+    approved_at: match.approved_at, expires_at: new Date(Date.now() + days * 86400000).toISOString(), status: 'active' });
+}
+
 // The user may edit the rule, its scope, and its duration before approving.
 function decideProposal(id, body) {
   if (body.decision !== 'approve' && body.decision !== 'reject') { throw httpError(400, 'القرار يجب أن يكون approve أو reject'); }
@@ -379,6 +391,7 @@ function memoryState() {
   var decisions = MEMORY.decisions();
   var proposals = MEMORY.proposals();
   var lessons = MEMORY.lessons();
+  var stats = MEMORY.stats();
   return {
     kinds: MEMORY.KINDS,
     invalid: decisions.invalid,
@@ -386,6 +399,8 @@ function memoryState() {
     decisions: decisions.all.map(function (d) {
       var proposal = proposals.filter(function (p) { return d.source === 'proposal:' + p.id; })[0];
       var signatures = proposal && proposal.evidence ? proposal.evidence.lessons : [];
+      d.used = (stats[d.id] && Number(stats[d.id].used)) || 0;
+      d.last_used = (stats[d.id] && stats[d.id].last_used) || null;
       d.ineffective = lessons.some(function (l) { return signatures.indexOf(l.signature) !== -1 && l.last_seen > d.approved_at; });
       return d;
     }).reverse(),
@@ -865,6 +880,9 @@ function dispatch(method, p, body, res) {
   if (method === 'POST' && p === '/api/memory/decisions') {
     return mutate(res, function () { addDecision(body); });
   }
+  if ((m = p.match(/^\/api\/memory\/decisions\/([^/]+)\/renew$/)) && method === 'POST') {
+    return mutate(res, function () { renewDecision(m[1], body); });
+  }
   if ((m = p.match(/^\/api\/memory\/decisions\/([^/]+)\/revoke$/)) && method === 'POST') {
     return mutate(res, function () { revokeDecision(m[1]); });
   }
@@ -997,6 +1015,7 @@ module.exports = {
   controlRequest: controlRequest,
   addDecision: addDecision,
   revokeDecision: revokeDecision,
+  renewDecision: renewDecision,
   decideProposal: decideProposal,
   graphStatus: graphStatus,
   markGraphChecked: markGraphChecked,

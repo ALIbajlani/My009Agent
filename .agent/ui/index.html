@@ -576,6 +576,8 @@ function viewCheck() {
 }
 
 var MEMORY_KIND_LABELS = { any: 'كل الأعمال' };
+// A rule that ends within two weeks, or has ended, can be renewed.
+var RENEW_SOON_MS = 14 * 86400000;
 var DECISION_STATES = { active: ['سارية', ''], expired: ['انتهت مدتها', ' off'], revoked: ['ملغاة', ' off'] };
 
 function scopeText(scope) {
@@ -601,9 +603,11 @@ function viewMemory() {
       '<span class="badge' + state[1] + '">' + state[0] + '</span>' +
       (d.ineffective ? '<span class="badge warn" title="تكرر الخطأ نفسه بعد اعتماد هذه القاعدة">لم تمنع التكرار</span>' : '') +
       '<span class="muted">' + scopeText(d.scope) + ' · تنتهي ' + esc(new Date(d.expires_at).toLocaleDateString('ar')) + '</span><span class="spacer"></span>' +
+      (d.status === 'active' && Date.parse(d.expires_at) - Date.now() < RENEW_SOON_MS ? '<button data-act="decision-renew" data-id="' + esc(d.id) + '">تجديد 90 يوماً</button>' : '') +
       (d.state === 'active' ? '<button data-act="decision-revoke" data-id="' + esc(d.id) + '">إلغاء القاعدة</button>' : '') + '</div>' +
       '<div dir="auto" style="margin-top:8px">' + esc(d.rule) + '</div>' +
-      (d.rationale ? '<div class="muted" dir="auto" style="margin-top:4px">' + esc(d.rationale) + '</div>' : '') + '</div>';
+      (d.rationale ? '<div class="muted" dir="auto" style="margin-top:4px">' + esc(d.rationale) + '</div>' : '') +
+      '<div class="muted" style="margin-top:4px">' + (d.used ? 'أُعطيت للبناء ' + esc(d.used) + ' مرة، آخرها ' + esc(new Date(d.last_used).toLocaleDateString('ar')) : 'لم تُعطَ لأي بناء بعد') + '</div></div>';
   }).join('');
   var lessons = M.lessons.map(function (l) {
     return '<tr><td>' + esc(l.category) + '</td><td dir="ltr">' + esc(l.files_pattern || '—') + '</td>' +
@@ -797,6 +801,9 @@ function act(name, el) {
     case 'decision-add':
       change('POST', '/api/memory/decisions', { rule: fieldValue('dec-rule'), rationale: fieldValue('dec-why'), days: fieldValue('dec-days'),
         scope: { kind: fieldValue('dec-kind'), files: fieldValue('dec-files') } }, 'تم اعتماد القاعدة');
+      return;
+    case 'decision-renew':
+      change('POST', '/api/memory/decisions/' + encodeURIComponent(el.dataset.id) + '/renew', {}, 'تم تجديد القاعدة 90 يوماً');
       return;
     case 'decision-revoke':
       if (!window.confirm('لن تصل هذه القاعدة إلى الوكيل بعد الآن. هل تريد إلغاءها؟')) { return; }
