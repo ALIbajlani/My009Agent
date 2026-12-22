@@ -8,7 +8,7 @@
  * - canonical (new-model) mode: all four status axes required + CS-01..CS-21 consistency check;
  * - legacy mode: stored legacy records validate structurally without requiring the axes.
  *
- * No runtime file requires this module in PHASE 01A. Dependency-free and pure.
+ * Used by the state machine. Dependency-free and pure.
  */
 
 var validator = require('./validate.js');
@@ -18,10 +18,6 @@ var consistency = require('./consistency-rules.js');
 
 var REQUEST_KINDS = ['project', 'update', 'hook', 'mode', 'skill', 'other'];
 var LEGACY_STATUSES = ['pending', 'awaiting_approval', 'approved', 'rejected', 'running', 'built', 'reviewed', 'done', 'failed'];
-var WORKFLOW_STATUSES = ['pending', 'planning', 'awaiting_approval', 'approved', 'rejected', 'rework', 'completed', 'cancelled', 'legacy_completed'];
-var EXECUTION_STATUSES = ['not_applicable', 'not_started', 'queued', 'running', 'validating', 'paused', 'interrupted', 'waiting_for_user', 'built', 'failed', 'timed_out', 'budget_exceeded', 'cancelled'];
-var REVIEW_STATUSES = ['not_applicable', 'not_reviewed', 'reviewing', 'passed', 'blocked', 'error', 'stale'];
-var INTEGRATION_STATUSES = ['not_applicable', 'not_integrated', 'committed', 'ready_to_merge', 'merged', 'unknown_legacy'];
 
 var AXES = Object.freeze({
   workflow: 'workflowStatus',
@@ -111,10 +107,6 @@ function validateRequest(record, options) {
 module.exports = {
   REQUEST_KINDS: REQUEST_KINDS,
   LEGACY_STATUSES: LEGACY_STATUSES,
-  WORKFLOW_STATUSES: WORKFLOW_STATUSES,
-  EXECUTION_STATUSES: EXECUTION_STATUSES,
-  REVIEW_STATUSES: REVIEW_STATUSES,
-  INTEGRATION_STATUSES: INTEGRATION_STATUSES,
   AXES: AXES,
   AXIS_NAMES: AXIS_NAMES,
   hasAxes: hasAxes,

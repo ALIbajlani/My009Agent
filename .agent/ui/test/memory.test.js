@@ -75,12 +75,12 @@ function run(script, root, args, extraEnv, input) {
 
 function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-function request(method, urlPath, body, cookie) {
+function request(method, urlPath, body, session) {
   return new Promise(function (resolve, reject) {
     var data = body ? JSON.stringify(body) : null;
     var headers = { 'Host': '127.0.0.1:' + PORT, 'X-Agent-UI': '1', 'Content-Type': 'application/json' };
     if (data) { headers['Content-Length'] = Buffer.byteLength(data); }
-    if (cookie) { headers.Cookie = cookie; }
+    if (session) { headers['X-Agent-Session'] = session; }
     var req = http.request({ host: '127.0.0.1', port: PORT, path: urlPath, method: method, headers: headers }, function (res) {
       var raw = '';
       res.setEncoding('utf8');
@@ -256,6 +256,7 @@ test('the worker gives the build the approved rules, and learns from a blocking 
 test('the panel refuses approvals that do not come from the opened session', async function () {
   var w = newRoot();
   saveRequests(w.root, [{ id: 'req-p', kind: 'project', text: 'x', status: 'awaiting_approval', folder: w.root }]);
+  fs.writeFileSync(path.join(w.root, 'PLAN.md'), '# Plan\n\nBuild a page.\n', 'utf8');
   var out = '';
   var server = childProcess.spawn(process.execPath, [SERVER], {
     env: Object.assign({}, process.env, { AGENT_ROOT: w.root, AGENT_UI_PORT: String(PORT) }), stdio: ['ignore', 'pipe', 'pipe']
@@ -270,11 +271,29 @@ test('the panel refuses approvals that do not come from the opened session', asy
     assert.strictEqual((await request('POST', '/api/requests/req-p/decision', { decision: 'approve' })).status, 403);
     assert.strictEqual((await request('POST', '/api/requests/req-p/control', { action: 'cancel' })).status, 403);
     assert.strictEqual((await request('GET', '/?k=wrong')).status, 403);
+    // Not only approvals: a hook runs a command, so every change needs the session.
+    var hook = { event: 'Stop', command: 'echo hi', timeout: 5 };
+    assert.strictEqual((await request('POST', '/api/hooks', hook)).status, 403);
+    assert.strictEqual((await request('POST', '/api/requests', { kind: 'other', text: 'x' })).status, 403);
     var opened = await request('GET', '/?k=' + token);
-    var cookie = String((opened.headers['set-cookie'] || [])[0]).split(';')[0];
-    assert.ok(/HttpOnly/i.test(String(opened.headers['set-cookie'])), 'cookie hidden from page scripts');
-    assert.strictEqual((await request('POST', '/api/memory/decisions', body, cookie)).status, 200);
+    assert.strictEqual(opened.status, 302);
+    assert.strictEqual(opened.headers.location, '/#k=' + token, 'the key goes after #, which no server receives');
+    assert.strictEqual(opened.headers['set-cookie'], undefined, 'no cookie: it would reach other servers on 127.0.0.1');
+    // A key of the right length with a multi-byte character once stopped the server.
+    assert.strictEqual((await request('POST', '/api/memory/decisions', body, token.slice(0, 31) + '\u00e9')).status, 403);
+    assert.strictEqual((await request('POST', '/api/memory/decisions', body, 'a=b; c')).status, 403);
+    assert.strictEqual((await request('POST', '/api/memory/decisions', body, token)).status, 200);
     assert.strictEqual(MEMORY.decisions().active.length, 1);
+    assert.strictEqual((await request('GET', '/api/state')).status, 200, 'reading needs no session');
+
+    // An approval names the plan the user was shown.
+    var plan = JSON.parse((await request('GET', '/api/requests/req-p/plan')).body);
+    assert.ok(/^[0-9a-f]{64}$/.test(plan.hash), 'the plan comes with its hash');
+    fs.writeFileSync(path.join(w.root, 'PLAN.md'), '# Plan\n\nAlso delete everything.\n', 'utf8');
+    var stale = await request('POST', '/api/requests/req-p/decision', { decision: 'approve', planHash: plan.hash }, token);
+    assert.strictEqual(stale.status, 409, stale.body);
+    var fresh = JSON.parse((await request('GET', '/api/requests/req-p/plan')).body);
+    assert.strictEqual((await request('POST', '/api/requests/req-p/decision', { decision: 'approve', planHash: fresh.hash }, token)).status, 200);
   } finally {
     server.kill();
   }
@@ -305,6 +324,13 @@ test('a rule can be renewed before or after it expires, but not after it was rev
   assert.throws(function () { w.server.renewDecision('dec-none', {}); });
   w.server.revokeDecision(rule.id);
   assert.throws(function () { w.server.renewDecision(rule.id, {}); });
+  // A signed line copied back from the file's own history does not undo the revoke.
+  var file = memoryFile(w.root, 'decisions.jsonl');
+  var firstLine = fs.readFileSync(file, 'utf8').split('\n')[0];
+  fs.appendFileSync(file, firstLine + '\n', 'utf8');
+  var after = MEMORY.decisions(Date.now());
+  assert.strictEqual(after.invalid, 0, 'the copied line is validly signed');
+  assert.strictEqual(after.active.length, 0, 'and still the rule stays revoked');
 });
 
 test('rule use is counted per rule, and a broken count file counts as no use', function () {

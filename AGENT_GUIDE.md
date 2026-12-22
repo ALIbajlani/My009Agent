@@ -10,7 +10,7 @@ The system is a set of plain files that shape how Claude Code works in a project
 |---|---|---|
 | Instructions | `CLAUDE.md` | Loaded into every session. Registers the rules, modes, skills, and hooks. |
 | Skills | `.agent/skills/*.md` | Step-by-step procedures Claude follows for a kind of task. |
-| Modes | `.agent/modes/*.md` | Operating limits for a task: plan (read-only) or code (scoped edits). |
+| Modes | `.agent/modes/*.md` | Operating limits for a task: plan (read-only), code (scoped edits), or execute (carry out an approved plan). |
 | Hooks | `.agent/hooks/*.js` | Scripts that run automatically on tool events. Registered in `.claude/settings.json`. |
 | Tools | `.agent/tools/*.js` | Helper scripts that Claude calls from a skill. |
 | Knowledge graph | `graphify-out/graph.json` | Built by Graphify. Maps files, symbols, and their relations. |
@@ -40,7 +40,7 @@ The graph is what makes the system cheap. Claude asks the graph which files matt
 ## 2. Prerequisites
 
 - **Claude Code** (CLI, desktop, or VS Code extension).
-- **Node.js** on `PATH`. The hooks run with `node`. The code is written for Node 8 (ES5 style), so it runs on the older Node installs in this environment.
+- **Node.js** on `PATH`. The hooks run with `node` and are written for Node 8 (ES5 style), so they run on an older Node. The panel and the worker need Node 20 or newer, and the request database needs Node 22.5 or newer: `node-agent009.cmd` names that Node, and the tools switch to it on their own.
 - **Graphify** on `PATH`. Check with `graphify --help`. Install it as the Graphify docs describe for your Python environment.
 - **Git** (optional). Needed only for the commit check. The check is silent outside a git repository.
 
@@ -67,7 +67,7 @@ The requests are stored in a SQLite database, `.agent/state/agent009.db`; `reque
    ```
    node .agent/tools/graph-deps.js path/to/file.ts
    ```
-3. Start Claude Code in this folder. Claude reads `CLAUDE.md`, which sets plan mode as the default.
+3. Start Claude Code in this folder. Claude reads `CLAUDE.md`. The active mode is in `.agent/state/agent.json`, and a hook tells it to Claude at the start of the session.
 4. **Hooks load at session start.** If you create `.claude/settings.json` during a session that started before the file existed, open `/hooks` once, or restart Claude Code.
 
 ## 4. Modes
@@ -77,7 +77,8 @@ The mode decides what Claude may change.
 | Mode | Changes project files? | Use it for |
 |---|---|---|
 | **plan** (default) | No | Questions, impact analysis, designing a change, reviewing a plan. |
-| **code** | Yes, target files only | Implementing an approved plan or a named change. |
+| **code** | Yes, target files only | Implementing a named change. |
+| **execute** | Yes, as the plan says | Carrying out an approved plan step by step, with a check after each step. |
 
 ### Switching
 
@@ -90,7 +91,7 @@ Claude states the active mode when it starts a code-changing task.
 
 ### What each mode allows
 
-Read the full rules in [.agent/modes/plan-mode.md](.agent/modes/plan-mode.md) and [.agent/modes/code-mode.md](.agent/modes/code-mode.md).
+Read the full rules in [.agent/modes/plan-mode.md](.agent/modes/plan-mode.md), [.agent/modes/code-mode.md](.agent/modes/code-mode.md) and [.agent/modes/execute-mode.md](.agent/modes/execute-mode.md).
 
 ### Limits to know
 
@@ -103,6 +104,11 @@ Read the full rules in [.agent/modes/plan-mode.md](.agent/modes/plan-mode.md) an
 |---|---|
 | [graphify-lookup](.agent/skills/graphify-lookup.md) | Before reading source for any dependency, impact, or "where is X" question. |
 | [compatibility-checker](.agent/skills/compatibility-checker.md) | Whenever writing or reviewing code for the target runtime. |
+| [project-builder](.agent/skills/project-builder.md) | For a project request from the panel: plan first, build after approval. |
+| [test-driven-development](.agent/skills/test-driven-development.md) | For every feature, fix, or change of behavior in code. |
+| [ui-design](.agent/skills/ui-design.md) | When designing or improving a screen or a component. |
+| [ui-prompt-from-idea](.agent/skills/ui-prompt-from-idea.md) | To turn a vague interface idea into a prompt for a generator. |
+| [prompt-polish](.agent/skills/prompt-polish.md) | To finalize a prompt file that another agent or a user will read. |
 
 Claude follows a skill when the task matches it. You can also name one directly: "use graphify-lookup on the cart service".
 
@@ -111,7 +117,10 @@ Claude follows a skill when the task matches it. You can also name one directly:
 | Hook | Event and matcher | Behavior |
 |---|---|---|
 | [post-file-edit.js](.agent/hooks/post-file-edit.js) | `PostToolUse`, `Edit\|Write\|MultiEdit` | Rebuilds the graph and the Obsidian vault after a structural change to a code file (`.ts`, `.tsx`, `.js`, `.jsx`, `.json`). Skips whitespace-only edits, and skips `.agent/`, `graphify-out/`, `node_modules/`, `lib/`, `dist/`. Never blocks. |
-| [pre-commit-check.js](.agent/hooks/pre-commit-check.js) | `PreToolUse`, `Bash\|PowerShell` | On `git commit`, checks staged files for compatibility errors. Blocks the commit (exit 2) on any error. Warnings are shown but do not block. |
+| [pre-commit-check.js](.agent/hooks/pre-commit-check.js) | `PreToolUse`, `Bash\|PowerShell` | On `git commit`, checks staged files for compatibility errors, and the files that a `git add` in the same command adds. Blocks the commit (exit 2) on any error. Warnings are shown but do not block. |
+| [requests-inbox.js](.agent/hooks/requests-inbox.js) | `UserPromptSubmit`, `SessionStart` | Gives Claude the active mode and the pending requests of the panel. |
+| [notify-done.js](.agent/hooks/notify-done.js) | `Stop` | Shows a Windows notification when Claude finishes a turn. |
+| [companion-events.js](.agent/hooks/companion-events.js) | `UserPromptSubmit`, `PreToolUse`, `Notification`, `Stop` | Writes what the agent is doing for the desktop companion. |
 
 ### Checking a hook by hand
 
@@ -155,7 +164,7 @@ Hooks may also print JSON on stdout. `systemMessage` shows text to you. `decisio
 
 - The `command` in `settings.json` runs in Git Bash if it is installed, otherwise in PowerShell. Keep commands simple and portable. `node <script>` works in both.
 - Use forward slashes in paths inside `settings.json` and in scripts.
-- The `if` condition uses permission-rule syntax. `Bash(git commit *)` is the filter for the commit hook. The script also checks the command text and exits early for anything that is not a `git commit`, so the filter can be widened safely. A commit the filter does not match never reaches the script, though, so keep the filter at least as wide as `git commit`.
+- A hook may have an `if` condition in permission-rule syntax, such as `Bash(git commit *)`. The commit hook has none: it gets every `Bash` and `PowerShell` call, checks the command text itself, and exits early for anything that is not a `git commit`. A command that a condition does not match never reaches the script, so do not give this hook a condition narrower than `git commit`.
 
 ## 7. Adding a skill
 
@@ -251,14 +260,16 @@ Instead of editing files by hand, run the local control panel:
 node .agent/ui/server.js
 ```
 
-Open http://127.0.0.1:4317. It binds to `127.0.0.1` only, and rejects requests from other hosts or without the `X-Agent-UI` header.
+Open the link that the server prints (`http://127.0.0.1:4317/?k=…`). Without the key the panel only shows. It binds to `127.0.0.1` only, and rejects requests from other hosts or without the `X-Agent-UI` header. `/dashboard` shows the requests, their cost, and the latest events.
 
 | Tab | What you can do |
 |---|---|
 | Overview | See the active mode, counts, graph status. Rebuild the graph. Copy the launch command. |
-| Modes | Switch the active mode. Edit mode files. Create a mode. |
-| Skills | Search, create (from a template), edit, and delete skills. |
-| Hooks | Enable or disable hooks, add custom hooks, edit them, and test them with a sample payload. |
+| Modes | Switch the active mode. Read mode files. Ask for a new mode (a request). |
+| Skills | Search, edit, and delete skills. Ask for a new skill (a request). |
+| Hooks | Enable or disable hooks, edit them, and test them with a sample payload. Ask for a new hook (a request). |
+| Requests | Write a request, read and approve a plan, follow a build, pause, continue or cancel it, see its changes, change its budget. |
+| Memory | Approve, renew, or revoke rules; see lessons and proposals. |
 | Settings | Change the agent name, default mode, and model. |
 | Check | Run the compatibility checker on chosen project files. |
 
@@ -273,9 +284,11 @@ node .agent/tools/requests.js list                  pending requests
 node .agent/tools/requests.js all                   every request
 node .agent/tools/requests.js done <id> "<result>"  record what was built
 node .agent/tools/requests.js reject <id> "<why>"   record why it was not built
+node .agent/tools/requests.js plan <id> <folder>    submit the plan of a project for approval
+node .agent/tools/requests.js watch                 one line per new request, keeps running
 ```
 
-Pending requests are also listed in `CLAUDE.md`, so the agent sees them at the start of a session.
+Pending requests reach the agent through the inbox hook, at the start of a session and with every prompt.
 
 ### Deleting
 
@@ -321,7 +334,7 @@ Rules the tools enforce:
 - After the last task the whole result is checked once more (`projectCheck`). Without a `taskCheck` nothing runs, unless you put `{"autoProjectCheck": true}` in `.agent/state/quality.json`: then a project whose `package.json` has a real test script and installed packages is checked with `npm test`. It is off by default because those tests are code the build wrote. An SPFx project also gets the ES5 / React 15 / IE11 rules on the files the build changed (`compat`). A failure stops the request.
 - Set `taskCheck` (`npm-test` or `node-test`) on a request with a task plan to run the project's tests after each task, in the serial and the parallel build. A failed check gets one repair attempt with a stronger model.
 - A review does not change the project's git index. The files are staged only by `finish`.
-- Permissions in `.claude/settings.json` deny `git push`, `git merge`, `git rebase`, `git reset --hard`, recursive deletes, and reading `.env` or `.pem` files.
+- Permissions in `.claude/settings.json` deny `git merge`, `git rebase`, `git reset --hard`, recursive deletes, and reading `.env` or `.pem` files.
 - The worker never pushes or merges. Review the branch in git and merge it yourself.
 
 ### When a build stops in the middle
@@ -391,7 +404,8 @@ Safeguards:
 
 - Rules are text in the context. They cannot change a permission, the plan approval, or the review, and a rule that mentions these is refused.
 - Decisions are signed with a key in `~/.agent009/memory.key`, outside the project. A line written to `decisions.jsonl` any other way is ignored and counted in the panel. Direct `Edit` and `Write` to that file are also denied in `.claude/settings.json`.
-- Approving a plan or a rule needs the session link that the panel prints in its own window when it starts (`http://127.0.0.1:4317/?k=…`). Open the panel from that link. The link changes at each start.
+- Every change in the panel (a request, an approval, a rule, a hook, a mode, a setting) needs the session link that the panel prints in its own window when it starts (`http://127.0.0.1:4317/?k=…`). Open the panel from that link. The link changes at each start. Without it the panel only shows.
+- A plan is approved after you opened it in the panel. If the plan file changed since you read it, the approval is refused and the panel asks you to read it again.
 - Limit: the agent runs as the same Windows user. A deliberate shell command could read the key or start another panel. The safeguards stop accidents and casual self-approval, not a determined process.
 - The memory tab shows how often each rule was given to a build. A rule that ends within two weeks, or has ended, has a renew button (90 more days); a revoked rule is added again instead.
 - The installer does not copy `.agent/memory/` to other projects.

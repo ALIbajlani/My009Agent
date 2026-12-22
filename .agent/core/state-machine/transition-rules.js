@@ -101,8 +101,6 @@ var IMPORTED_ONLY_VALUES = Object.freeze({
 /** Execution states that keep the request "in flight" (CS-02 / CS-16). */
 var ACTIVE_EXECUTION = Object.freeze(['queued', 'running', 'validating', 'paused', 'interrupted', 'waiting_for_user', 'built']);
 var FAILED_EXECUTION = Object.freeze(['failed', 'timed_out', 'budget_exceeded']);
-/** Entering `queued` from these resumes the same execution; every other source needs a new executionId. */
-var RESUMABLE_FROM = Object.freeze(['paused', 'interrupted', 'waiting_for_user']);
 /** Review states reset to not_reviewed when a new execution attempt is approved. */
 var RESET_REVIEW_FROM = Object.freeze(['passed', 'blocked', 'error', 'stale']);
 /** Integration states reset to not_integrated on an approved rework attempt. */
@@ -112,10 +110,6 @@ function normalizeAxis(name) {
   if (AXIS_FIELDS[name] !== undefined && AXIS_VALUES[name] !== undefined) { return name; }
   if (FIELD_TO_AXIS[name] !== undefined) { return FIELD_TO_AXIS[name]; }
   return null;
-}
-
-function isAxisName(name) {
-  return normalizeAxis(name) !== null;
 }
 
 function isValueValid(axis, value) {
@@ -182,11 +176,9 @@ module.exports = {
   IMPORTED_ONLY_VALUES: IMPORTED_ONLY_VALUES,
   ACTIVE_EXECUTION: ACTIVE_EXECUTION,
   FAILED_EXECUTION: FAILED_EXECUTION,
-  RESUMABLE_FROM: RESUMABLE_FROM,
   RESET_REVIEW_FROM: RESET_REVIEW_FROM,
   RESET_INTEGRATION_FROM: RESET_INTEGRATION_FROM,
   normalizeAxis: normalizeAxis,
-  isAxisName: isAxisName,
   isValueValid: isValueValid,
   isTerminalValue: isTerminalValue,
   edgeExists: edgeExists,

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 var cp = require('child_process');
 var fs = require('fs');
@@ -139,6 +139,3 @@ function check(worktree, affectedFiles, expectedRepository) {
 }
 
 module.exports = { check: check };
-
-
-

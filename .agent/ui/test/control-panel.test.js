@@ -18,6 +18,7 @@ var PORT = 4455;
 
 var root;
 var server;
+var sessionKey = '';
 
 // Node 8 has no mkdirSync recursive option, so create parents one by one.
 function ensureDir(dir) {
@@ -47,7 +48,7 @@ function makeRoot() {
 function call(method, urlPath, body) {
   return new Promise(function (resolve, reject) {
     var data = body ? JSON.stringify(body) : null;
-    var headers = { 'Host': '127.0.0.1:' + PORT, 'X-Agent-UI': '1', 'Content-Type': 'application/json' };
+    var headers = { 'Host': '127.0.0.1:' + PORT, 'X-Agent-UI': '1', 'X-Agent-Session': sessionKey, 'Content-Type': 'application/json' };
     if (data) { headers['Content-Length'] = Buffer.byteLength(data); }
     var req = http.request({ host: '127.0.0.1', port: PORT, path: urlPath, method: method, headers: headers }, function (res) {
       var raw = '';
@@ -73,7 +74,9 @@ function startServer() {
     });
     var started = false;
     server.stdout.on('data', function (d) {
-      if (!started && String(d).indexOf('Agent control panel') !== -1) { started = true; resolve(); }
+      // The link the server prints carries the session key, as it does for the user.
+      var key = String(d).match(/\?k=([a-f0-9]{32})/);
+      if (!started && key) { sessionKey = key[1]; started = true; resolve(); }
     });
     server.on('error', reject);
     server.on('exit', function (code) { if (!started) { reject(new Error('server exited with ' + code)); } });
@@ -334,6 +337,42 @@ test('project request is accepted and stored with its brief', async function () 
   assert.strictEqual(req.name, 'order-tracking');
   assert.strictEqual(req.text, brief);
   await call('DELETE', '/api/requests/' + req.id);
+});
+
+test('the page keeps the session key from the address, clears the address, and sends the key with every change', function () {
+  var html = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+  var start = html.indexOf('var SESSION_STORE');
+  var code = html.slice(start, html.indexOf('var wanted', start));
+  function open(hash, stored) {
+    var store = stored ? { agent009_session: stored } : {};
+    var bar = { hash: hash, pathname: '/' };
+    var replaced = [];
+    var key = new Function('location', 'localStorage', 'history', code + '; return sessionKey;')(bar,
+      { getItem: function (k) { return store[k] || null; }, setItem: function (k, v) { store[k] = v; } },
+      { replaceState: function (a, b, url) { replaced.push(url); } });
+    return { key: key, store: store, replaced: replaced };
+  }
+  var token = '0123456789abcdef0123456789abcdef';
+  var first = open('#k=' + token);
+  assert.strictEqual(first.key, token);
+  assert.strictEqual(first.store.agent009_session, token, 'kept for the next visit');
+  assert.deepStrictEqual(first.replaced, ['/'], 'the key leaves the address bar');
+  assert.strictEqual(open('#requests', token).key, token, 'a later visit uses the kept key');
+  assert.strictEqual(open('', '').key, '');
+  assert.strictEqual(open('#k=<script>').key, '', 'only a key is read from the address');
+  assert.ok(html.indexOf("'X-Agent-Session': sessionKey") !== -1, 'sent with every request');
+});
+
+test('a hooks file that is broken stops the panel instead of replacing the hooks with the defaults', function () {
+  var dir = makeRoot();
+  var out = function () { return childProcess.spawnSync(process.execPath, [UI_SERVER, '--sync'], { env: Object.assign({}, process.env, { AGENT_ROOT: dir }), encoding: 'utf8' }); };
+  assert.strictEqual(out().status, 0);
+  var settings = fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8');
+  fs.writeFileSync(path.join(dir, '.agent', 'state', 'hooks.json'), '[{"event":"Stop",', 'utf8');
+  var broken = out();
+  assert.notStrictEqual(broken.status, 0);
+  assert.ok(broken.stderr.indexOf('hooks.json is not a valid JSON list') !== -1, broken.stderr);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'), settings, 'settings untouched');
 });
 
 test('overview has a new-project form that sends a project request with the brief', function () {

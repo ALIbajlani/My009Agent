@@ -165,10 +165,6 @@ class AgentEventSource {
     diffRequests(this.snapshot, next, Date.now()).forEach(e => this.onEvent(e));
     this.snapshot = next;
   }
-
-  currentRequests() {
-    return this.snapshot || [];
-  }
 }
 
 module.exports = { EventFileReader, diffRequests, readRequests, AgentEventSource };

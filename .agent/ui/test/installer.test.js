@@ -49,10 +49,6 @@ function install(target, flags) {
   });
 }
 
-function countOf(text, needle) {
-  return text.split(needle).length - 1;
-}
-
 // ---------- tests ----------
 
 var tests = [];
@@ -67,6 +63,7 @@ test('fresh project gets the agent files, settings, rules and ignores in one run
   assert.ok(exists(project, '.agent/ui/server.js'), 'control panel copied');
   assert.ok(exists(project, '.agent/tools/requests.js'), 'requests tool copied');
   assert.ok(exists(project, 'AGENT_GUIDE.md'), 'guide copied');
+  assert.ok(exists(project, 'node-agent009.cmd'), 'the launcher of the application Node is copied');
 
   var settings = JSON.parse(readFile(project, '.claude/settings.json'));
   assert.ok(settings.hooks.PreToolUse, 'pre-tool hook registered');
@@ -138,6 +135,23 @@ test('reinstalling keeps skills and modes the project already changed, but updat
   assert.strictEqual(install(project).status, 0);
   assert.ok(readFile(project, '.agent/skills/ui-design.md').indexOf('Edited inside this project.') !== -1, 'skill kept');
   assert.ok(readFile(project, '.agent/ui/server.js').indexOf('// old code') === -1, 'code updated');
+});
+
+test('the same command on two events is two hooks, and a hook of another kind leaves a copy of the settings', function () {
+  var settings = { hooks: {
+    Stop: [{ hooks: [{ type: 'command', command: 'node notify.js', timeout: '<img>' }, { type: 'prompt', prompt: 'Check the work' }] }],
+    SessionStart: [{ hooks: [{ type: 'command', command: 'node notify.js' }] }]
+  } };
+  var project = newProject({ '.claude/settings.json': JSON.stringify(settings) });
+  var out = install(project);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  var mine = JSON.parse(readFile(project, '.agent/state/hooks.json')).filter(function (h) { return h.command === 'node notify.js'; });
+  assert.deepStrictEqual(mine.map(function (h) { return h.event; }).sort(), ['SessionStart', 'Stop']);
+  mine.forEach(function (h) { assert.strictEqual(h.timeout, 60, 'a timeout that is not a number becomes the default'); });
+  assert.ok(out.stdout.indexOf('not commands') !== -1, out.stdout);
+  assert.ok(readFile(project, '.claude/settings.json.before-agent').indexOf('Check the work') !== -1, 'the original is kept');
+  assert.strictEqual(install(project).status, 0);
+  assert.strictEqual(JSON.parse(readFile(project, '.agent/state/hooks.json')).filter(function (h) { return h.command === 'node notify.js'; }).length, 2, 'a second install adds nothing');
 });
 
 test('installing over an older install is the upgrade: the code and version are replaced, the data stays', function () {

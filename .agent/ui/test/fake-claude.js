@@ -48,6 +48,8 @@ if (/read-only task planner/.test(prompt)) {
 }
 
 if (/Review the changes/.test(prompt)) {
+  // FAKE_REVIEW_WRITES: a reviewer that changes a file, which it must not do.
+  if (process.env.FAKE_REVIEW_WRITES) { fs.writeFileSync(process.env.FAKE_REVIEW_WRITES, 'changed by the reviewer\n', 'utf8'); }
   finish(process.env.STUB_VERDICT || 'VERDICT: OK');
 }
 

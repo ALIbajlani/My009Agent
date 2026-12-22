@@ -61,12 +61,14 @@ function isCommentLine(line) {
   return trimmed.indexOf('//') === 0 || trimmed.indexOf('*') === 0 || trimmed.indexOf('/*') === 0;
 }
 
-function checkFile(file) {
+function checkFile(file, base) {
   var found = [];
   var lines;
   // The agent's own tooling (.agent/) holds the rule patterns as text, so it is not target code.
   // companion/ is an Electron app on a current runtime, so the IE11 rules do not apply to it.
-  if (/[\\/](\.agent|companion)[\\/]/.test(file)) { return found; }
+  // The test is on the path inside the project: a project that merely sits under a folder with
+  // one of these names (a build worktree in .agent/state, for one) is still checked.
+  if (/(^|[\\/])(\.agent|companion)[\\/]/.test(path.relative(base, file))) { return found; }
   try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/); } catch (err) { return found; }
 
   RULES.forEach(function (rule) {
@@ -79,18 +81,41 @@ function checkFile(file) {
   return found;
 }
 
+function gitLines(args, root) {
+  // quotepath=false: git writes a name that is not ASCII as it is, not as an escaped string.
+  var result = childProcess.spawnSync('git', ['-c', 'core.quotepath=false'].concat(args), { cwd: root, encoding: 'utf8', shell: true });
+  return result.status === 0 ? result.stdout.split(/\r?\n/).filter(Boolean) : [];
+}
+
+// git gives names from the top of the repository, which may be above the folder git ran in.
 function git(args, root) {
-  var result = childProcess.spawnSync('git', args, { cwd: root, encoding: 'utf8', shell: true });
-  if (result.status !== 0) { return []; }
-  return result.stdout.split(/\r?\n/).filter(Boolean).map(function (f) { return path.resolve(root, f); });
+  var top = gitLines(['rev-parse', '--show-toplevel'], root)[0] || root;
+  return gitLines(args, root).map(function (f) { return path.resolve(top, f); });
 }
 
 function filesForCommit(command, root) {
+  var staged = git(['diff', '--cached', '--name-only', '--diff-filter=ACMR'], root);
+  // Quoted text is emptied first, so the words of a commit message are not read as a command.
+  var bare = command.replace(/"[^"]*"|'[^']*'/g, '""');
+  var adds = bare.match(/\bgit(?:\s+-[Cc]\s+\S+)*\s+(?:add|stage)\b[^&;|]*/g);
+  if (adds) {
+    // `git add ... && git commit` in one command: the files are not staged yet when this hook runs.
+    var named = [];
+    adds.forEach(function (add) { named = named.concat(add.replace(/^.*?\b(?:add|stage)\b/, '').trim().split(/\s+/).filter(Boolean)); });
+    var files = named.map(function (name) { return path.resolve(root, name); });
+    var plain = files.length > 0 && named.every(function (name, i) {
+      try { return name.charAt(0) !== '-' && fs.statSync(files[i]).isFile(); } catch (err) { return false; }
+    });
+    // Plain file names add only those files. Anything else (-A, a folder, a pattern, a quoted
+    // name) may add any changed or new file, so all of them are checked.
+    return staged.concat(plain ? files : git(['diff', '--name-only', 'HEAD'], root)
+      .concat(git(['ls-files', '--others', '--exclude-standard', '--full-name', '--', ':/'], root)));
+  }
   // `git commit -a` commits every tracked change, so check the diff against HEAD.
   if (/\s-[a-zA-Z]*a[a-zA-Z]*\b|--all\b/.test(command)) {
     return git(['diff', '--name-only', 'HEAD'], root);
   }
-  return git(['diff', '--cached', '--name-only', '--diff-filter=ACMR'], root);
+  return staged;
 }
 
 function format(findings) {
@@ -120,7 +145,7 @@ function deliver(findings, hookMode) {
 function runManual(args) {
   var files = args.map(function (f) { return path.resolve(process.cwd(), f); });
   var findings = [];
-  files.forEach(function (f) { findings = findings.concat(checkFile(f)); });
+  files.forEach(function (f) { findings = findings.concat(checkFile(f, process.cwd())); });
   if (findings.length === 0) { console.log('Compatibility check: clean (' + files.length + ' file(s)).'); return; }
   deliver(findings, false);
 }
@@ -135,11 +160,15 @@ function runHook(raw) {
   var commit = command.match(/\bgit((?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+))*)\s+commit\b/);
   if (!commit) { return; }
 
-  var root = process.env.CLAUDE_PROJECT_DIR || payload.cwd || process.cwd();
+  var project = process.env.CLAUDE_PROJECT_DIR || payload.cwd || process.cwd();
+  var root = project;
   var dir = commit[1].match(/-C\s+("[^"]*"|'[^']*'|\S+)/);
-  if (dir) { root = path.resolve(root, dir[1].replace(/^["']|["']$/g, '')); }
+  if (dir) { root = path.resolve(project, dir[1].replace(/^["']|["']$/g, '')); }
+  // `git -C companion commit` is still a commit of the project: its files keep their place in it.
+  var inside = path.relative(project, root);
+  var base = inside.indexOf('..') === 0 || path.isAbsolute(inside) ? root : project;
   var findings = [];
-  filesForCommit(command, root).forEach(function (f) { findings = findings.concat(checkFile(f)); });
+  filesForCommit(command, root).forEach(function (f) { findings = findings.concat(checkFile(f, base)); });
   deliver(findings, true);
 }
 

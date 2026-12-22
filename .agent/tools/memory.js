@@ -101,7 +101,9 @@ function decisions(now) {
   readJsonl('decisions.jsonl').forEach(function (d) {
     if (!key || !d || !d.scope || typeof d.sig !== 'string' || d.sig !== sign(d, key)) { invalid++; return; }
     if (!byId[d.id]) { order.push(d.id); }
-    byId[d.id] = d;
+    // A revoke is final. Otherwise a copy of the rule's first signed line, appended to the file
+    // by anyone, would bring the rule back.
+    if (!byId[d.id] || byId[d.id].status === 'active') { byId[d.id] = d; }
   });
   now = now || Date.now();
   var all = order.map(function (id) {

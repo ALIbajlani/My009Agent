@@ -14,7 +14,6 @@ var executionResultSchema = require('./schemas/execution-result.schema.json');
 var EXECUTION_RESULT_STATUSES = ['built', 'failed', 'timed_out', 'cancelled', 'budget_exceeded'];
 var STRATEGIES = ['serial', 'parallel'];
 var QUALITY_STATUSES = ['PASS', 'FAIL', 'SKIPPED', 'NOT_APPLICABLE', 'ERROR'];
-var TASK_STATUSES = ['pending', 'running', 'completed', 'failed', 'skipped', 'cancelled'];
 var FAILURE_RESULT_STATUSES = ['failed', 'timed_out', 'budget_exceeded'];
 
 /** True only for PASS. SKIPPED and NOT_APPLICABLE are non-blocking but never count as PASS. */
@@ -89,7 +88,6 @@ module.exports = {
   EXECUTION_RESULT_STATUSES: EXECUTION_RESULT_STATUSES,
   STRATEGIES: STRATEGIES,
   QUALITY_STATUSES: QUALITY_STATUSES,
-  TASK_STATUSES: TASK_STATUSES,
   FAILURE_RESULT_STATUSES: FAILURE_RESULT_STATUSES,
   isQualityPassing: isQualityPassing,
   isQualityBlocking: isQualityBlocking,

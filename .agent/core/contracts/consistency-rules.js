@@ -42,10 +42,6 @@ var IMPORTED_EXEMPT = {
   'CS-15': true, 'CS-16': true, 'CS-17': true, 'CS-18': true
 };
 
-function has(object, key) {
-  return Object.prototype.hasOwnProperty.call(object, key);
-}
-
 function isImported(state, ctx) {
   if (ctx && ctx.imported === true) { return true; }
   if (!state) { return false; }

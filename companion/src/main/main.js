@@ -44,7 +44,6 @@ let paused = false;
 let lastView = null;
 let lastWalking = false;
 let lastDirection = 1;
-let modelError = '';
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -450,7 +449,6 @@ ipcMain.on('companion:ready', event => {
 
 ipcMain.on('companion:model-error', (event, message) => {
   if (!fromOurWindow(event) || typeof message !== 'string') { return; }
-  modelError = message;
   console.log('[model] ' + message + ' (using the built-in character)');
 });
 

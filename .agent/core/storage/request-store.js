@@ -94,7 +94,20 @@ function read(file, readJson) {
     if (!fs.existsSync(file)) { return { ok: true, records: rows(db) }; }
     var text = fs.readFileSync(file, 'utf8');
     var hash = sha(text);
-    if (hash === known || (known !== null && hash === meta(db, 'previous_mirror_hash'))) { return { ok: true, records: rows(db) }; }
+    if (hash === known) { return { ok: true, records: rows(db) }; }
+    if (known !== null && hash === meta(db, 'previous_mirror_hash')) {
+      // The last change reached the database and not the mirror. The mirror is brought in step
+      // now: left as it is, a second such failure would make this old file look like a new one,
+      // and it would be imported over the database.
+      var current = rows(db);
+      try {
+        fs.writeFileSync(file + '.tmp', textOf(current), 'utf8');
+        fs.renameSync(file + '.tmp', file);
+      } catch (err) {
+        return { ok: false, code: 'MIRROR_WRITE_FAILED', message: 'requests.json is behind the database and could not be rewritten: ' + file, reason: err.message };
+      }
+      return { ok: true, records: current };
+    }
     var parsed = readJson(file);
     if (!parsed.ok) { return parsed; }
     backup(file, text);

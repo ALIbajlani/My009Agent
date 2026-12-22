@@ -27,6 +27,17 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+// The commit check of this repository reads every .js file as code for the target runtime, so
+// the objects are merged here and not with the built-in call it refuses.
+function merge() {
+  const out = {};
+  for (let i = 0; i < arguments.length; i++) {
+    const source = arguments[i] || {};
+    Object.keys(source).forEach((key) => { out[key] = source[key]; });
+  }
+  return out;
+}
+
 async function withTemp(fn) {
   const dir = h.makeTempDir('agent009-sm-writer-');
   try {
@@ -90,7 +101,7 @@ function assertFailure(res, expectedCode, label) {
 }
 
 function buildEngineerRequest(action, extra) {
-  return Object.assign({ action: action, timestamp: h.T1, source: 'cli', actor: 'cli-test' }, extra || {});
+  return merge({ action: action, timestamp: h.T1, source: 'cli', actor: 'cli-test' }, extra || {});
 }
 
 // ---------------------------------------------------------------------------
@@ -140,7 +151,7 @@ test('createRequestGuarded: writes the canonical record atomically, emits reques
     // Canonical creation is validated by the strict canonical schema: unknown properties are rejected.
     const extra = writer.createRequestGuarded({
       file,
-      input: Object.assign(h.requestInput({ id: 'req-sm-extra-01' }), { customMeta: { nested: [1, 2, 3] } }),
+      input: merge(h.requestInput({ id: 'req-sm-extra-01' }), { customMeta: { nested: [1, 2, 3] } }),
       timestamp: h.T1,
       source: 'server'
     });
@@ -165,7 +176,7 @@ test('transitionRequest: full guarded engineering lifecycle persists state, revi
     let expectedEvents = 1;
 
     function run(request, extra) {
-      const res = writer.transitionRequest(Object.assign({
+      const res = writer.transitionRequest(merge({
         file,
         requestId: id,
         request: request,
@@ -313,7 +324,7 @@ test('compare-and-set: stale revision or expected state is rejected as CONCURREN
     const beforeEvents = readEvents(file).length;
 
     function stale(extra, label) {
-      const res = writer.transitionRequest(Object.assign({
+      const res = writer.transitionRequest(merge({
         file,
         requestId: id,
         request: buildEngineerRequest('submit_plan', { plan: { contentHash: h.HASH_A } }),
@@ -384,7 +395,7 @@ test('compare-and-set: stale revision or expected state is rejected as CONCURREN
 
 test('legacy records: lazy canonicalization preserves unknown fields; imported/unknown records stay read-only', async () => {
   await withTemp(async (dir, file) => {
-    const pending = Object.assign(legacyFixture('legacy-pending-project'), {
+    const pending = merge(legacyFixture('legacy-pending-project'), {
       customMeta: { owner: 'fixture', nested: { list: [1, 2, 3] } },
       legacyExtra: 'keep-me'
     });
@@ -583,13 +594,13 @@ test('failed persistence preserves existing data and never claims the transition
     const dirTarget = path.join(dir, 'not-a-file');
     fs.mkdirSync(dirTarget);
     assert.throws(() => writer.writeListAtomic(dirTarget, []), /EISDIR|EPERM|EACCES|ENOTEMPTY/);
-    assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')), [], 'no temp files left behind');
+    assert.deepEqual(fs.readdirSync(dir).filter((name) => /\.tmp$/.test(name)), [], 'no temp files left behind');
     assert.equal(fs.statSync(dirTarget).isDirectory(), true, 'existing target preserved');
 
     // Atomic writer round-trip keeps the exact persisted format and leaves no temp files.
     writer.writeListAtomic(file, [created.record]);
     assert.equal(readText(file), beforeText);
-    assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')), []);
+    assert.deepEqual(fs.readdirSync(dir).filter((name) => /\.tmp$/.test(name)), []);
     assertNoLock(file, 'atomic writer');
   });
 });
@@ -885,8 +896,8 @@ test('lock coordination: a fresh competing lock times out with CONCURRENCY_CONFL
     assert.equal(created.ok, true, created.explanation);
     const lockFile = lockFileFor(file);
 
-    // Another process holds a fresh lock: the writer must not proceed.
-    fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999, createdAt: new Date().toISOString() }), 'utf8');
+    // Another process that still runs holds a fresh lock: the writer must not proceed.
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.ppid, createdAt: new Date().toISOString() }), 'utf8');
     const started = Date.now();
     const timedOut = writer.patchRequest({
       file, requestId: 'req-sm-001', patch: { model: 'blocked' }, timestamp: h.T1,
@@ -911,6 +922,15 @@ test('lock coordination: a fresh competing lock times out with CONCURRENCY_CONFL
     assert.equal(recovered.ok, true, recovered.explanation);
     assert.equal(recovered.record.model, 'recovered');
     assert.equal(fs.existsSync(lockFile), false, 'stale lock was broken and the new lock released');
+
+    // A fresh lock whose owner no longer runs (a killed worker) is broken at once.
+    const gone = require('node:child_process').spawnSync(process.execPath, ['-e', '']).pid;
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: gone, createdAt: new Date().toISOString() }), 'utf8');
+    const afterDeath = writer.patchRequest({
+      file, requestId: 'req-sm-001', patch: { model: 'after-death' }, timestamp: h.T1,
+      lockTimeoutMs: 500, lockStaleMs: 60000, lockRetryMs: 10
+    });
+    assert.equal(afterDeath.ok, true, afterDeath.explanation);
   });
 });
 
@@ -932,7 +952,7 @@ function spawnPatchChild(options) {
   ].join('\n');
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['-e', script], {
-      env: Object.assign({}, process.env, {
+      env: merge({}, process.env, {
         SM_FILE: options.file,
         SM_REQ_ID: options.requestId,
         SM_START_AT: String(options.startAt),

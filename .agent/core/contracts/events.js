@@ -80,12 +80,6 @@ var LEGACY_STREAMS = Object.freeze({
   })
 });
 
-var ID_RE = /^[A-Za-z0-9-]+$/;
-
-function has(object, key) {
-  return Object.prototype.hasOwnProperty.call(object, key);
-}
-
 function generateEventId() {
   return 'evt-' + Date.now().toString(36) + '-' + crypto.randomBytes(6).toString('hex');
 }

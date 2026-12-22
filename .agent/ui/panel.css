@@ -154,7 +154,6 @@ p { margin: 0 0 12px; }
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 20px; min-width: 0;
 }
-.card.wide { grid-column: 1 / -1; }
 .card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .card-head h3 { margin: 0; flex: 1; }
 
@@ -187,12 +186,12 @@ p { margin: 0 0 12px; }
 .pill-ok, .badge.ok { background: var(--ok-soft); color: var(--ok); }
 .pill-warn, .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .pill-err, .badge.err { background: var(--err-soft); color: var(--err); }
-.pill-accent, .badge:not(.off):not(.warn):not(.ok):not(.err) { background: var(--accent-soft); color: var(--accent-text); }
+.badge:not(.off):not(.warn):not(.ok):not(.err) { background: var(--accent-soft); color: var(--accent-text); }
 .badge.off { background: var(--surface-2); color: var(--muted); }
 
 /* ---------- buttons ---------- */
 
-button, .btn {
+button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 38px; padding: 0 16px;
   font: inherit; font-size: 14px; font-weight: 600;
@@ -207,8 +206,6 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.danger { color: var(--err); border-color: transparent; background: transparent; }
 button.danger:hover:not(:disabled) { background: var(--err-soft); }
-button.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
-button.ghost:hover:not(:disabled) { background: var(--surface-2); }
 button.small { min-height: 32px; padding: 0 12px; font-size: 13px; }
 
 :focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--radius-sm); }
@@ -268,11 +265,6 @@ tbody tr:hover { background: var(--surface-2); }
 td.cmd { font-family: Consolas, monospace; font-size: 12.5px; direction: ltr; text-align: left; word-break: break-all; color: var(--text-2); }
 tr.selected { background: var(--accent-soft); }
 input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
-
-.empty {
-  text-align: center; color: var(--muted); padding: 36px 16px;
-  border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface);
-}
 
 /* ---------- notifications ---------- */
 

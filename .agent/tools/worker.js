@@ -4,6 +4,8 @@
 //   node .agent/tools/worker.js run-once            build the first approved request on its own branch
 //   node .agent/tools/worker.js review <id>         independent review of the branch's changes
 //   node .agent/tools/worker.js finish <id>         commit on the request branch, if the review passed
+//   node .agent/tools/worker.js parallel-build <id> build the tasks of an approved task plan side by side (Node 18+)
+//   recover | resume <id> | pause <id> | cancel <id> | status <id> | budget <id> <calls> | plan-tasks <id> | parallel-status
 //
 // Rules the worker enforces:
 //   - only requests approved in the control panel are built
@@ -19,7 +21,6 @@ if (require.main === module) { require('../core/storage/runtime.js').ensure(); }
 
 var fs = require('fs');
 var path = require('path');
-var childProcess = require('child_process');
 var crypto = require('crypto');
 
 var AGENT = path.resolve(__dirname, '..', '..');
@@ -28,7 +29,6 @@ var ROUTE = require(path.join(AGENT, '.agent', 'tools', 'route.js'));
 var TASKS = require(path.join(AGENT, '.agent', 'tools', 'task-decomposer.js'));
 var DRAFT = require(path.join(AGENT, '.agent', 'tools', 'task-planner.js'));
 var SCHEDULER = require(path.join(AGENT, '.agent', 'tools', 'safe-scheduler.js'));
-var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
 var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
 var POLICY = require(path.join(AGENT, '.agent', 'core', 'execution', 'policy.js'));
 var QUALITY = require(path.join(AGENT, '.agent', 'core', 'quality', 'quality-adapter.js'));
@@ -77,7 +77,8 @@ function readRequests() { return server.readRequests(); }
 function change(fn) {
   var record;
   try { record = fn(); } catch (err) { die(err.message, 3); }
-  server.syncAll();
+  // The change is stored. A sync that fails (a broken hooks.json, for one) must not stop a build half way.
+  try { server.syncAll(); } catch (err) { console.error('Stored, but the settings were not synced: ' + err.message); }
   return record;
 }
 
@@ -132,11 +133,21 @@ function cleanParallelWorkspace(folder, workspace, runId, tasks) {
   var items = tasks.map(function (t) { return { dir: path.join(workspace, 'task-' + t.id), branch: 'agent009/' + runId + '-' + t.id }; })
     .concat([{ dir: path.join(workspace, 'staging'), branch: 'agent009/stage-' + runId }]);
   items.forEach(function (item) {
+    // A worker that died while git was making a worktree leaves it locked, and a locked one is
+    // not pruned even when its folder is gone. Unlocking one that is not locked changes nothing.
+    git(folder, ['worktree', 'unlock', '--', item.dir]);
     if (fs.existsSync(item.dir)) {
       try { WT.remove(folder, item.dir, item.branch); } catch (err) {
         // A failed task leaves uncommitted work, which the manager refuses to remove. Its log is kept.
-        var forced = git(folder, ['worktree', 'remove', '--force', '--', item.dir]);
-        if (forced.code !== 0) { warnings.push('worktree not removed: ' + item.dir + ' (' + forced.err + ')'); }
+        var forced = git(folder, ['worktree', 'remove', '--force', '--force', '--', item.dir]);
+        if (forced.code !== 0) {
+          // git made only half of it before the worker died, so git does not know it. The folder
+          // is the agent's own, inside its workspace, and is removed as a plain folder.
+          try {
+            if (path.resolve(item.dir).indexOf(path.resolve(workspace) + path.sep) !== 0) { throw new Error('outside the workspace'); }
+            fs.rmSync(item.dir, { recursive: true, force: true });
+          } catch (gone) { warnings.push('worktree not removed: ' + item.dir + ' (' + forced.err + ')'); }
+        }
       }
     }
     if (git(folder, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + item.branch]).code === 0 &&
@@ -251,6 +262,9 @@ function planTasks(id) {
   try { steps = DRAFT.parse(run.stdout); }
   catch (err) { die('Invalid generated task plan: ' + err.message, 2); }
   // No overwrite of existing task plans: an operator must review before replacing.
+  // The model call is long. A request that was decided meanwhile must not get a task plan that
+  // nobody saw before the approval.
+  if (findRequest(id).status !== 'awaiting_approval') { die('The request was decided while the draft was being written. The draft is discarded.', 3); }
   var relative = '.agent/plans/' + id + '.json';
   var target = path.join(folder, relative);
   if (fs.existsSync(target)) { die('Task plan already exists: ' + relative, 3); }
@@ -312,6 +326,7 @@ function recover() {
 function requestPause(id) {
   var request = findRequest(id);
   if (request.executionStatus !== 'running') { die('Request ' + id + ' is not being built (execution: ' + request.executionStatus + ')', 3); }
+  if (request.parallelWorkspace) { die('A parallel build cannot be paused. Cancel it, or let it finish.', 3); }
   update(id, { pauseRequested: true });
   say('Pause requested. The worker stops after the task it is on. Continue with: node .agent/tools/worker.js resume ' + id);
 }
@@ -348,13 +363,43 @@ function resumeRequest(id) {
   build(request, true);
 }
 
+// The files a request has before it is built: its plan, and its task plan.
+function planFiles(request) {
+  return [POLICY.planFileOf(request)].concat(request.taskPlanFile ? [String(request.taskPlanFile).replace(/\\/g, '/')] : []);
+}
+
+// Why a request cannot be built now, or '' when it can. Nothing is changed by asking.
+function blockedBy(request, resuming) {
+  var folder = request.folder;
+  if (!folder || !fs.existsSync(folder) || !fs.existsSync(path.join(folder, '.git'))) { return ''; }
+  // The worker commits only at finish, so the work of an unfinished request is still loose in
+  // the folder. Switching branch now would carry it into this request's branch.
+  var here = currentBranch(folder);
+  var loose = ['status', '--porcelain', '--untracked-files=all', '--', '.']
+    .concat(planFiles(request).map(function (file) { return ':(exclude,top)' + file; }));
+  if (here.indexOf('agent/') === 0 && here !== 'agent/' + request.id && git(folder, loose).out) {
+    return 'its folder holds the unfinished work of ' + here + '. Finish that request, or cancel it and clean the folder';
+  }
+  // A build that continues may have ticked its plan file, so only a first start is checked.
+  if (!resuming && request.plan && request.plan.contentHash && LIFE.planHash(request) !== request.plan.contentHash) {
+    return 'its plan file changed after the approval. Restore the plan, or cancel the request and submit the new plan';
+  }
+  return '';
+}
+
 function runOnce() {
   recover();
   // A paused or interrupted build waits for `resume`: it is never restarted on its own.
-  var request = readRequests().filter(function (r) {
+  var ready = readRequests().filter(function (r) {
     return (r.kind === 'project' || r.kind === 'update') && r.status === 'approved' && HALTED.indexOf(r.executionStatus) === -1;
+  });
+  // A request that cannot start is passed over, so it does not hold up the ones behind it.
+  var request = ready.filter(function (r) {
+    var reason = blockedBy(r);
+    if (reason) { say('Skipped ' + r.id + ': ' + reason + '.'); }
+    return !reason;
   })[0];
-  if (!request) { say('Nothing approved to build.'); return; }
+  if (!request) { say(ready.length ? 'Nothing can be built now.' : 'Nothing approved to build.'); return; }
   build(request, false);
 }
 
@@ -367,6 +412,8 @@ function build(request, resuming) {
     die('Folder missing for ' + request.id, 1);
   }
 
+  var blocked = blockedBy(request, resuming);
+  if (blocked) { die('Cannot build ' + request.id + ': ' + blocked + '.', 3); }
   ensureRepo(folder);
   var base = currentBranch(folder);
   var branch = 'agent/' + request.id;
@@ -555,14 +602,27 @@ async function parallelBuild(id) {
   var workspace = path.join(STATE, 'parallel-workspaces', id);
   var INTEGRATION = require('./staged-parallel-integration.js');
   var ASYNC = require('./async-claude-runner.js');
+  var budget = BUDGET.check(request, BUDGET.defaults(STATE));
+  if (budget.state === 'exceeded') throw Error('Budget reached (' + budget.reason + '). Raise it with: node .agent/tools/worker.js budget ' + id + ' <calls>');
+  // A build whose worker died left its worktrees behind. A parallel build starts again from the beginning.
+  var rerun = request.executionStatus === 'interrupted' && Boolean(request.parallelWorkspace);
+  if (rerun) {
+    if (request.plan && request.plan.contentHash && LIFE.planHash(request) !== request.plan.contentHash) {
+      throw Error('The plan file changed after the approval. Restore it, or cancel the request and submit the new plan');
+    }
+    var old = cleanParallelWorkspace(folder, workspace, id, tasks);
+    if (!old.cleaned) throw Error('The workspace of the interrupted build could not be removed: ' + old.cleanupWarning);
+  }
   var executionId = LIFE.newExecutionId();
-  request = change(function () { return LIFE.start(request, executionId, {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace,
-    activeExecutionId:executionId, worker:{pid:process.pid, startedAt:new Date().toISOString()}}); });
+  var lease = {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace,
+    activeExecutionId:executionId, worker:{pid:process.pid, startedAt:new Date().toISOString()}};
+  request = change(function () { return rerun ? LIFE.resume(request, executionId, lease) : LIFE.start(request, executionId, lease); });
   var ctx = { strategy: 'parallel', startedAt: new Date().toISOString(), tasks: [], quality: [] };
   var result = null;
   var failure = null;
   var commit = '';
   var profile = '';
+  var cancelled = false;
   try {
     result = await INTEGRATION.run(plan, {
       repository:folder, workspace:workspace, runId:id, maxParallel:POLICY.LIMITS.maxParallel,
@@ -636,11 +696,14 @@ async function parallelBuild(id) {
     profile = PROFILES.detect(staging);
     var blocked = finalChecks(request, staging, folder, changedFilesOf(staging, baseCommit, commit), ctx, false);
     if (blocked) throw Error(blocked.name + ' ' + blocked.status + ' on the merged result. Log: ' + blocked.logPath);
-    if (!commit || git(folder,['branch',branch,commit]).code !== 0) throw Error('Could not publish request branch');
+    cancelled = findRequest(id).status === 'cancelled';
+    if (!cancelled && (!commit || git(folder,['branch',branch,commit]).code !== 0)) throw Error('Could not publish request branch');
   } catch(err) { failure = err; }
 
   // Success or failure, the worktrees and the staging branch are removed. agent/<id> stays.
   ctx.workspace = cleanParallelWorkspace(folder, workspace, id, tasks);
+  // Cancelled while it ran: the state is already final, and no branch was made.
+  if (cancelled || findRequest(id).status === 'cancelled') { say('Stopped: ' + id + ' was cancelled. No branch was made.'); return; }
   if (failure) {
     failRequest(request, executionId, 'Parallel build failed: '+failure.message, null, ctx);
     throw failure;
@@ -664,6 +727,10 @@ function review(id) {
   if (request.parallelStaged) {
     if (git(folder,['rev-parse',request.branch]).out !== request.parallelCommit) die('Parallel branch changed since build',3);
   }
+  // A serial build's work is in the folder. On another branch the folder shows other work.
+  if (!request.parallelStaged && request.branch && currentBranch(folder) !== request.branch) {
+    die('Review refused: the project folder is on ' + currentBranch(folder) + ', not on ' + request.branch, 3);
+  }
   // What is reviewed, so finish() can refuse to commit anything else.
   var reviewedTree = request.parallelStaged ? '' : workTree(folder);
   if (!request.parallelStaged && !reviewedTree) { die('Review refused: git could not read the files of the project', 3); }
@@ -682,7 +749,16 @@ function review(id) {
     }
     return result.out;
   })()
-    : git(folder, ['diff', request.baseBranch || 'HEAD', reviewedTree]).out;
+    : (function () {
+    var result = git(folder, ['diff', request.baseBranch || 'HEAD', reviewedTree]);
+    // An empty diff would get an OK for nothing, and finish would then commit the whole folder.
+    if (result.code !== 0) { die('Review refused: git diff failed: ' + result.err, 3); }
+    var plans = planFiles(request);
+    if (!changedFilesOf(folder, request.baseBranch || 'HEAD', reviewedTree).some(function (file) { return plans.indexOf(file) === -1; })) {
+      die('Review refused: the build changed nothing against ' + (request.baseBranch || 'HEAD'), 3);
+    }
+    return result.out;
+  })();
   if (diff.length > REVIEW_LIMIT) { die('Review refused: diff exceeds REVIEW_LIMIT; split the changes into smaller tasks.', 3); }
 
   // The review rules live in REVIEW_RULES_FILE; the message is the plan to check against, the form
@@ -691,9 +767,17 @@ function review(id) {
 
   var reviewModel = ROUTE.route({ kind: 'review' }).model;
   monitorEvent(id, 'review', reviewModel, 'review.started', 'Review started');
+  var filesBefore = workTree(folder);
   var run = runClaude(prompt, folder, path.join(STATE, 'runs', id + '-review.log'), reviewModel, REVIEW_RULES_FILE);
   recordUsage(id, 'review', reviewModel, run.usage);
   if (run.code !== 0) { die('Review did not run (exit ' + run.code + ')', 1); }
+  // A reviewer reads. One that changed files has reviewed something that no longer exists.
+  if (workTree(folder) !== filesBefore) {
+    var note = 'files in ' + folder + ' changed while the review ran. Check them with git status';
+    // A parallel build is reviewed as commits, which the folder cannot change.
+    if (!request.parallelStaged) { die('Review refused: ' + note + ', undo what the reviewer did, and review again.', 3); }
+    say('Note: ' + note + '. They are not part of the reviewed commits.');
+  }
   ensureDir(path.dirname(reviewFile(id)));
   fs.writeFileSync(reviewFile(id), run.stdout, 'utf8');
   var executionId = LIFE.executionOf(request);
@@ -736,8 +820,14 @@ function finish(id) {
   if (staged) {
     var commit = git(folder, IDENTITY.concat(['commit', '-q', '-m', 'agent ' + id + ': ' + (request.name || request.kind)]));
     if (commit.code !== 0) { die('Commit failed: ' + commit.err, 1); }
+    // A commit hook of the project (a formatter, for one) may change what goes in.
+    if (git(folder, ['rev-parse', 'HEAD^{tree}']).out !== request.reviewedTree) {
+      die('The commit on ' + branch + ' differs from what was reviewed: a commit hook of the project changed files. Run: node .agent/tools/worker.js review ' + id, 3);
+    }
   }
-  var commitSha = staged ? git(folder, ['rev-parse', 'HEAD']).out : null;
+  // Nothing staged and HEAD past the base: an earlier finish made the commit, and was stopped after it.
+  var head = git(folder, ['rev-parse', 'HEAD']).out;
+  var commitSha = staged || (request.baseBranch && head !== git(folder, ['rev-parse', request.baseBranch]).out) ? head : null;
   // Return the project folder to its base branch, so it shows the released state by default.
   if (request.baseBranch) { git(folder, ['checkout', '-q', request.baseBranch]); }
   monitorEvent(id, 'request', null, 'request.done', 'Committed');
@@ -761,7 +851,7 @@ if (require.main === module) {
     var guard = require('./worktree-file-guard.js');
 
     console.log(JSON.stringify({
-      version: '1.5',
+      version: fs.readFileSync(path.join(AGENT, '.agent', 'VERSION'), 'utf8').trim(),
       parallelExecutionEnabled: Number(process.versions.node.split('.')[0]) >= 18,
       parallelCommandAvailable: true,
       nodeVersion: process.version,
@@ -788,7 +878,7 @@ if (require.main === module) {
   else if (command === 'budget' && args[1]) { setBudget(args[1], args[2]); }
   else if (command === 'finish' && args[1]) { finish(args[1]); }
   else {
-    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | review <id> | finish <id> | recover | resume <id> | pause <id> | budget <id> <calls> | cancel <id> [reason] | status <id>');
+    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | parallel-status | parallel-build <id> | review <id> | finish <id> | recover | resume <id> | pause <id> | budget <id> <calls> | cancel <id> [reason] | status <id>');
     process.exit(1);
   }
 }

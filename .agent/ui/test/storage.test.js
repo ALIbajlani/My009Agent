@@ -139,6 +139,20 @@ test('requests.js started on an old Node still writes to the database', function
   assert.ok(fs.existsSync(path.join(agentRoot, '.agent', 'state', 'agent009.db')), 'the database was used');
 }, !STORE.available() && Boolean(RUNTIME.applicationNode()));
 
+test('a change that reached the database and not the mirror is never lost to the old mirror', function () {
+  var s = newState();
+  function reader(file) { return { ok: true, records: JSON.parse(fs.readFileSync(file, 'utf8')) }; }
+  function writes(file, text) { fs.writeFileSync(file, text, 'utf8'); }
+  function fails() { throw new Error('disk full'); }
+  STORE.write(s.file, [{ id: 'req-a', status: 'pending' }], writes);
+  assert.throws(function () { STORE.write(s.file, [{ id: 'req-a', status: 'approved' }], fails); });
+  assert.strictEqual(STORE.read(s.file, reader).records[0].status, 'approved');
+  assert.strictEqual(mirror(s)[0].status, 'approved', 'the read brought the mirror in step');
+  assert.throws(function () { STORE.write(s.file, [{ id: 'req-a', status: 'built' }], fails); });
+  assert.strictEqual(STORE.read(s.file, reader).records[0].status, 'built', 'the old mirror was not imported over the database');
+  assert.deepStrictEqual(backups(s), []);
+});
+
 var failures = 0;
 var skipped = 0;
 tests.forEach(function (t) {

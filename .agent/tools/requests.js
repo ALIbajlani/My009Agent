@@ -5,6 +5,7 @@
 //   node .agent/tools/requests.js all                  every request, with status
 //   node .agent/tools/requests.js done <id> "<result>" mark a request done and record what was built
 //   node .agent/tools/requests.js reject <id> "<why>"  mark a request rejected and record why
+//   node .agent/tools/requests.js plan <id> <folder>   submit the plan in <folder> for approval
 //   node .agent/tools/requests.js watch               print one line per new pending request, keep running
 'use strict';
 
@@ -22,7 +23,7 @@ function change(fn) {
 }
 
 function usage() {
-  console.error('Usage: node .agent/tools/requests.js list | all | watch | done <id> "<result>" | reject <id> "<reason>"');
+  console.error('Usage: node .agent/tools/requests.js list | all | watch | plan <id> <folder> | done <id> "<result>" | reject <id> "<reason>"');
   process.exit(1);
 }
 

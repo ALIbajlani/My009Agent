@@ -102,7 +102,7 @@ test('the review uses the review rules file, reads the verdict from JSON, and ad
   var usage = request(w).usage;
   assert.strictEqual(usage.length, 2);
   assert.strictEqual(usage[1].phase, 'review');
-  assert.strictEqual(usage[1].model, 'claude-opus-5-5');
+  assert.strictEqual(usage[1].model, 'claude-opus-5-6');
 });
 
 test('the panel shows each request\'s token use, including what came from the cache', function () {

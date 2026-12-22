@@ -17,9 +17,9 @@ var path = require('path');
 
 var DEFAULTS = {
   haiku: 'claude-haiku-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  opus: 'claude-opus-5-5',
-  fable: 'claude-fable-5-1'
+  sonnet: 'claude-sonnet-5-6',
+  opus: 'claude-opus-5-6',
+  fable: 'claude-fable-5-2'
 };
 var LADDER = ['haiku', 'sonnet', 'opus'];
 // Match concepts, not raw word length alone. Keep this deterministic and ES5-compatible.
@@ -65,7 +65,6 @@ function score(task) {
   if (LARGE_SCOPE.test(text)) { points += 2; }
   if (files > 10) { points += 3; } else if (files >= 4) { points += 2; } else if (files > 1) { points += 1; }
   if (text.length > 1200) { points += 2; } else if (text.length > 400) { points += 1; }
-  if (task.failedAttempts) { points += 2; }
   if (SIMPLE_ACTION.test(text) && !CRITICAL_TOPICS.test(text) && !COMPLEX_TOPICS.test(text) && files <= 1 && !LARGE_SCOPE.test(text)) {
     points = Math.min(points, 1);
   }

@@ -204,6 +204,16 @@ function appendEventsSync(eventsFile, events) {
   fs.appendFileSync(eventsFile, lines, 'utf8');
 }
 
+// True when the process that wrote the lock no longer runs (a worker that was killed). Such a
+// lock is stale at once. A lock that cannot be read yet, or whose owner cannot be judged, is not.
+function ownerGone(lockFile) {
+  try {
+    var pid = JSON.parse(fs.readFileSync(lockFile, 'utf8')).pid;
+    if (typeof pid !== 'number') { return false; }
+    try { process.kill(pid, 0); return false; } catch (err) { return err.code === 'ESRCH'; }
+  } catch (err) { return false; }
+}
+
 function acquireLock(file, options) {
   var opts = isPlain(options) ? options : {};
   var lockFile = file + '.lock';
@@ -232,7 +242,7 @@ function acquireLock(file, options) {
       }
       try {
         var stat = fs.statSync(lockFile);
-        if (Date.now() - stat.mtimeMs > staleMs) {
+        if (Date.now() - stat.mtimeMs > staleMs || ownerGone(lockFile)) {
           try { fs.unlinkSync(lockFile); } catch (unlinkErr) { /* another process broke it */ }
           continue;
         }
@@ -616,7 +626,6 @@ function deleteRequestGuarded(options) {
 
 module.exports = {
   DEFAULT_LOCK_TIMEOUT_MS: DEFAULT_LOCK_TIMEOUT_MS,
-  DEFAULT_STALE_LOCK_MS: DEFAULT_LOCK_STALE_MS,
   EVENTS_FILE_NAME: EVENTS_FILE_NAME,
   PATCH_RESERVED_FIELDS: PATCH_RESERVED_FIELDS,
   MALFORMED_MESSAGE: MALFORMED_MESSAGE,

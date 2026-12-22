@@ -271,6 +271,46 @@ test('the commit check also covers PowerShell and git -C', function () {
   assert.strictEqual(out.status, 2, out.stdout + out.stderr);
 });
 
+test('the commit check sees files that the same command adds, and a project inside a folder named .agent', function () {
+  var check = path.join(AGENT, 'hooks', 'pre-commit-check.js');
+  function hook(project, command) {
+    return childProcess.spawnSync(process.execPath, [check], {
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: command } }),
+      env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: project }), encoding: 'utf8'
+    });
+  }
+  // Nothing is staged when the hook runs: the add is part of the command it is asked about.
+  var w = newWorld();
+  writeFile(w.project, 'bad.js', 'var a = [1].includes(1);\n');
+  assert.strictEqual(hook(w.project, 'git add bad.js && git commit -m x').status, 2, 'a new file added by the same command');
+  assert.strictEqual(hook(w.project, 'git commit -m x').status, 0, 'nothing staged, nothing to check');
+  // Only what the command adds: a draft that is not part of the commit does not block it.
+  writeFile(w.project, 'fine.js', 'var ok = 1;\n');
+  assert.strictEqual(hook(w.project, 'git add fine.js && git commit -m x').status, 0, 'the other new file is not in this commit');
+  assert.strictEqual(hook(w.project, 'git commit -m "explain git add ."').status, 0, 'words of the message are not a command');
+  assert.strictEqual(hook(w.project, 'git add . && git commit -m x').status, 2, 'adding the folder adds the bad file');
+  // The companion is exempt, also when git is pointed at its folder.
+  writeFile(w.project, 'companion/app.js', 'var e = [1].includes(1);\n');
+  git(w.project, ['add', 'companion/app.js']);
+  assert.strictEqual(hook(w.project, 'git -C companion commit -m x').status, 0);
+  git(w.project, ['reset', '-q']);
+
+  // A file with a name that is not ASCII.
+  writeFile(w.project, 'صفحة.js', 'var b = [1].includes(1);\n');
+  git(w.project, ['add', '-A']);
+  var named = hook(w.project, 'git commit -m x');
+  assert.strictEqual(named.status, 2);
+  assert.ok(named.stderr.indexOf('صفحة.js') !== -1, named.stderr);
+
+  // A project that sits under a folder named .agent (a build worktree does) is still checked by hand.
+  var inside = path.join(w.root, '.agent', 'state', 'work', 'staging');
+  writeFile(inside, 'src/bad.js', 'var c = [1].includes(1);\n');
+  writeFile(inside, '.agent/tools/own.js', 'var d = [1].includes(1);\n');
+  var byHand = childProcess.spawnSync(process.execPath, [check, 'src/bad.js', '.agent/tools/own.js'], { cwd: inside, encoding: 'utf8' });
+  assert.strictEqual(byHand.status, 2, byHand.stdout);
+  assert.ok(byHand.stdout.indexOf('bad.js') !== -1 && byHand.stdout.indexOf('own.js') === -1, 'the agent folder inside the project stays excluded');
+});
+
 // ---------- runner ----------
 
 var failures = 0;

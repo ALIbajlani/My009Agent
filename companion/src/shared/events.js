@@ -27,8 +27,6 @@ const EVENT_TYPES = [
 
 const AGENT_STATES = ['idle', 'thinking', 'working', 'waiting', 'success', 'error', 'needs_input'];
 
-const ANIM_STATES = ['IDLE', 'WALK', 'THINKING', 'WORKING', 'TYPING', 'WAITING', 'SUCCESS', 'ERROR', 'NEEDS_INPUT', 'SLEEPING'];
-
 function shortText(value, max) {
   return typeof value === 'string' ? value.slice(0, max) : '';
 }
@@ -52,4 +50,4 @@ function normalizeEvent(raw) {
   };
 }
 
-module.exports = { EVENT_TYPES, AGENT_STATES, ANIM_STATES, normalizeEvent };
+module.exports = { EVENT_TYPES, AGENT_STATES, normalizeEvent };

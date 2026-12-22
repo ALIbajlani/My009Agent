@@ -2,7 +2,7 @@
 
 /**
  * Agent 009 V2 contract modules (PHASE 01A) - dependency-free, pure, Node 20 compatible.
- * No runtime module requires these in PHASE 01A; they are the shared definitions for 01B..01F.
+ * The state machine and the worker's execution policy use these; this index itself is for the tests.
  */
 
 var validate = require('./validate.js');

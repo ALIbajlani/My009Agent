@@ -165,6 +165,30 @@ test('a parallel build that fails is recorded as failed and cleans up everything
   assert.strictEqual(git(w.project, ['status', '--porcelain']).stdout, '', 'the project checkout is untouched');
 });
 
+test('a parallel build whose worker died can be run again, and one that runs cannot be paused', function () {
+  var w = newWorld();
+  var env = Object.assign({}, process.env, { AGENT_ROOT: w.root, CLAUDE_BIN: process.execPath, CLAUDE_BIN_PREFIX: JSON.stringify([FAKE_CLAUDE]),
+    FAKE_HANG_ON: 'header', FAKE_HANG_MS: '7000' });   // long enough for the pause call below on a slow run
+  childProcess.spawn(process.execPath, [WORKER, 'parallel-build', 'req-par'], { env: env, stdio: 'ignore' });
+  var workspace = path.join(w.root, '.agent', 'state', 'parallel-workspaces', 'req-par');
+  var i;
+  for (i = 0; i < 200 && !fs.existsSync(path.join(workspace, 'task-header')); i++) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  assert.ok(fs.existsSync(path.join(workspace, 'task-header')), 'the build started');
+  var paused = worker(w, ['pause', 'req-par']);
+  assert.strictEqual(paused.status, 3, paused.stdout + paused.stderr);
+  assert.ok(/cannot be paused/.test(paused.stderr), paused.stderr);
+  process.kill(stored(w).worker.pid);
+  // The orphaned claude still holds its folder: it writes its file when its wait is over, then ends.
+  for (i = 0; i < 200 && !fs.existsSync(path.join(workspace, 'task-header', 'header.txt')); i++) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  var recovered = worker(w, ["recover"]);
+  assert.ok(/Interrupted: req-par/.test(recovered.stdout), recovered.stdout + recovered.stderr + JSON.stringify(stored(w).worker) + stored(w).status + "/" + stored(w).executionStatus);
+  var out = parallel(w);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  assert.strictEqual(stored(w).status, 'built');
+  assert.strictEqual(worktrees(w), 1);
+});
+
 test('parallel-status reports what this Node version can do', function () {
   var w = newWorld();
   var status = JSON.parse(worker(w, ['parallel-status']).stdout);

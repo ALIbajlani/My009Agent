@@ -215,8 +215,12 @@ function readAgent() {
 }
 
 function readHooks() {
+  // A missing file means the defaults. A broken one must fail: falling back to the defaults would
+  // remove the user's own hooks from settings.json at the next sync.
+  if (!fs.existsSync(FILES.hooks)) { return DEFAULT_HOOKS; }
   var stored = readJson(FILES.hooks, null);
-  return Array.isArray(stored) ? stored : DEFAULT_HOOKS;
+  if (!Array.isArray(stored)) { throw httpError(500, 'hooks.json is not a valid JSON list. Fix it before continuing: ' + FILES.hooks); }
+  return stored;
 }
 
 function ensureState() {
@@ -231,10 +235,6 @@ function readRequests() {
   var stored = readJson(FILES.requests, null);
   if (!Array.isArray(stored)) { throw httpError(500, 'requests.json is not a valid JSON list. Fix it before continuing: ' + FILES.requests); }
   return stored;
-}
-
-function writeRequests(list) {
-  writeJson(FILES.requests, list);
 }
 
 // Projects that were built and closed. Their folders are the only targets for update requests.
@@ -278,13 +278,17 @@ function lifecycle(fn) {
 }
 
 // Only the control panel decides a plan. The agent cannot approve its own plan.
-function decideRequest(id, decision) {
+// planHash is the plan the user was shown. A plan that changed since then is not approved.
+function decideRequest(id, decision, planHash) {
   if (decision !== 'approve' && decision !== 'reject') { throw httpError(400, 'القرار يجب أن يكون approve أو reject'); }
   var list = readRequests();
   var match = list.filter(function (r) { return r.id === id; })[0];
   if (!match) { throw httpError(404, 'الطلب غير موجود'); }
   if (match.status !== 'awaiting_approval') {
     throw httpError(409, 'the request is not awaiting approval (status: ' + match.status + ')');
+  }
+  if (decision === 'approve' && planHash !== undefined && planHash !== LIFE.planHash(match)) {
+    throw httpError(409, 'الخطة تغيّرت بعد أن عرضتها. افتحها من جديد واقرأها قبل الموافقة.');
   }
   return lifecycle(function () { return LIFE.decide(match, decision, 'server'); });
 }
@@ -386,7 +390,7 @@ function decideProposal(id, body) {
   if (!match) { throw httpError(404, 'الاقتراح غير موجود'); }
   if (match.status !== 'pending') { throw httpError(409, 'الاقتراح حُسم من قبل'); }
   if (body.decision === 'approve') {
-    match.decision_id = addDecision({ rule: body.rule || match.rule, scope: body.scope || match.scope,
+    match.decision_id = addDecision({ rule: body.rule === undefined ? match.rule : body.rule, scope: body.scope || match.scope,
       rationale: match.rationale, days: body.days }, 'proposal:' + id).id;
   }
   match.status = body.decision === 'approve' ? 'approved' : 'rejected';
@@ -424,7 +428,7 @@ function readPlan(id) {
     ? path.join(match.folder, 'UPDATES', match.id + '.md')
     : path.join(match.folder, 'PLAN.md');
   if (!fs.existsSync(file)) { throw httpError(404, 'خطة الطلب غير موجودة'); }
-  return { id: id, content: readText(file) };
+  return { id: id, content: readText(file), hash: LIFE.planHash(match) };
 }
 
 var DIFF_LIMIT = 200000;
@@ -451,7 +455,8 @@ function readDiff(id) {
   }
   var tree = match.parallelStaged ? names[1] : require(path.join(__dirname, '..', 'core', 'git', 'git-service.js')).workTree(match.folder);
   if (!/^[0-9a-f]{40,64}$/.test(tree)) { throw httpError(409, 'تعذّرت قراءة ملفات المشروع'); }
-  var text = git(['diff', names[0], tree, '--']);
+  // The project's own git config must not start a program from the panel.
+  var text = git(['diff', '--no-ext-diff', '--no-textconv', names[0], tree, '--']);
   return { id: id, title: 'Changes of ' + match.branch + ' against ' + (match.parallelStaged ? names[0].slice(0, 10) : names[0]),
     content: text.length > DIFF_LIMIT ? text.slice(0, DIFF_LIMIT) + '\n… (cut: the changes are longer than ' + DIFF_LIMIT + ' characters)' : text };
 }
@@ -615,7 +620,12 @@ function runHook(hook, payload, callback) {
   var stdout = '';
   var stderr = '';
   var finished = false;
-  var timer = setTimeout(function () { child.kill(); }, 60000);
+  var timer = setTimeout(function () {
+    // On Windows kill() stops only the shell: the hook under it would live on and keep this request open.
+    if (process.platform !== 'win32') { child.kill(); return; }
+    childProcess.spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+      .on('error', function () { child.kill(); });
+  }, 60000);
 
   child.stdout.on('data', function (d) { stdout += d; });
   child.stderr.on('data', function (d) { stderr += d; });
@@ -713,7 +723,8 @@ function buildState() {
   var agent = readAgent();
   var hooks = readHooks();
   var launch = process.platform === 'win32' ? 'cd /d "' + ROOT + '" && claude' : 'cd "' + ROOT + '" && claude';
-  if (agent.model) { launch += ' --model ' + agent.model; }
+  // The line is copied into a shell by the user, so only a known model name is added to it.
+  if (agent.model && MODEL_CHOICES.indexOf(agent.model) !== -1) { launch += ' --model ' + agent.model; }
   return {
     root: ROOT,
     agent: agent,
@@ -908,7 +919,7 @@ function dispatch(method, p, body, res) {
     return mutate(res, function () { deleteRequest(m[1]); });
   }
   if ((m = p.match(/^\/api\/requests\/([^/]+)\/decision$/)) && method === 'POST') {
-    return mutate(res, function () { decideRequest(m[1], body.decision); });
+    return mutate(res, function () { decideRequest(m[1], body.decision, body.planHash); });
   }
   if ((m = p.match(/^\/api\/requests\/([^/]+)\/control$/)) && method === 'POST') {
     return mutate(res, function () { controlRequest(m[1], body.action, body.calls); });
@@ -969,23 +980,25 @@ function dispatch(method, p, body, res) {
   fail(res, 404, 'غير موجود');
 }
 
-// Approvals need the session cookie. It is set only by the link this server prints in its own
-// console window, so a caller that has not seen that window (the agent's shell, another page)
-// cannot approve a plan or a rule.
+// Every change needs the session key. It is given only by the link this server prints in its
+// own console window, so a caller that has not seen that window (the agent's shell, another page)
+// cannot approve a plan or a rule, or add a hook that runs a command.
+// The page sends the key in a header. A cookie would also be sent to every other server on
+// 127.0.0.1, whatever its port, and a project the agent built may be one of them.
 // shortcut: a process of the same Windows user could still start its own panel or read the key,
 // upgrade to a separate OS account or a password prompt if that risk matters.
 var SESSION_TOKEN = crypto.randomBytes(16).toString('hex');
-var SESSION_COOKIE = 'agent009_session';
-var APPROVAL_PATH = /^\/api\/(memory\/|requests\/[^/]+\/(decision|control)$)/;
+var SESSION_HEADER = 'x-agent-session';
+var CHANGE_PATH = /^\/api\//;
 
 function sameText(a, b) {
-  return a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  var left = Buffer.from(String(a));
+  var right = Buffer.from(String(b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
 function hasSession(req) {
-  return String(req.headers.cookie || '').split(/;\s*/).some(function (part) {
-    return sameText(part, SESSION_COOKIE + '=' + SESSION_TOKEN);
-  });
+  return sameText(req.headers[SESSION_HEADER] || '', SESSION_TOKEN);
 }
 
 function handleRequest(req, res) {
@@ -996,12 +1009,12 @@ function handleRequest(req, res) {
   var key = req.method === 'GET' && pathname === '/' && (req.url.match(/[?&]k=([^&]*)/) || [])[1];
   if (key) {
     if (!sameText(key, SESSION_TOKEN)) { return fail(res, 403, 'رابط الجلسة غير صحيح. افتح الرابط الظاهر في نافذة الخادم.'); }
-    res.writeHead(302, { 'Location': '/', 'Cache-Control': 'no-store',
-      'Set-Cookie': SESSION_COOKIE + '=' + SESSION_TOKEN + '; HttpOnly; SameSite=Strict; Path=/' });
+    // The part after # is never sent to a server. The page keeps the key and clears the address.
+    res.writeHead(302, { 'Location': '/#k=' + SESSION_TOKEN, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
     return res.end();
   }
-  if (req.method !== 'GET' && APPROVAL_PATH.test(pathname) && !hasSession(req)) {
-    return fail(res, 403, 'الموافقة تحتاج جلسة موثوقة. افتح اللوحة من الرابط الظاهر في نافذة الخادم.');
+  if (req.method !== 'GET' && CHANGE_PATH.test(pathname) && !hasSession(req)) {
+    return fail(res, 403, 'التغيير يحتاج جلسة موثوقة. افتح اللوحة من الرابط الظاهر في نافذة الخادم.');
   }
 
   if (req.method === 'GET' && pathname === '/') {
@@ -1047,8 +1060,6 @@ module.exports = {
   writeHooks: function (list) { writeJson(FILES.hooks, list); },
   readRequests: readRequests,
   createRequest: createRequest,
-  buildState: buildState,
-  writeRequests: writeRequests,
   decideRequest: decideRequest,
   deleteRequest: deleteRequest,
   controlRequest: controlRequest,
@@ -1072,7 +1083,7 @@ if (require.main === module) {
     syncAll();
     http.createServer(handleRequest).listen(PORT, HOST, function () {
       console.log('Agent control panel: http://' + HOST + ':' + PORT + '/?k=' + SESSION_TOKEN);
-      console.log('Open this link to approve plans and rules. It changes each time the panel starts.');
+      console.log('Open this link to change anything in the panel. It changes each time the panel starts.');
       console.log('Project root: ' + ROOT);
       console.log('Press Ctrl+C to stop.');
     });

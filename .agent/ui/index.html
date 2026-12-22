@@ -52,14 +52,25 @@ var SAMPLE = {
 };
 
 var S = null;               // state from the server
-var wanted = location.hash.slice(1);
+// The session key comes once in the address, after #. It is kept for this address (host and
+// port) only, and taken out of the address bar. Every change sends it in a header.
+var SESSION_STORE = 'agent009_session';
+var sessionKey = '';
+var keyInAddress = location.hash.match(/^#k=([a-f0-9]{32})$/);
+try { sessionKey = localStorage.getItem(SESSION_STORE) || ''; } catch (err) { sessionKey = ''; }
+if (keyInAddress) {
+  sessionKey = keyInAddress[1];
+  try { localStorage.setItem(SESSION_STORE, sessionKey); } catch (err) { /* kept for this page only */ }
+  history.replaceState(null, '', location.pathname);
+}
+var wanted = keyInAddress ? '' : location.hash.slice(1);
 var tab = TABS.some(function (t) { return t[0] === wanted; }) ? wanted : 'overview';
 var sel = { mode: null, skill: null, hook: null };
 var drafts = { mode: '', skill: '', hook: null };
 var lastOutput = '';         // last graph rebuild output
 var lastTest = null;         // last hook test result
 var lastCheck = null;        // last check result
-var showNew = { mode: false, skill: false };
+var showNew = { skill: false };
 var skillFilter = '';
 var planView = null;         // plan of a project request that is being reviewed
 
@@ -83,7 +94,7 @@ function toast(message, kind) {
 function api(method, url, body) {
   return fetch(url, {
     method: method,
-    headers: { 'Content-Type': 'application/json', 'X-Agent-UI': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-Agent-UI': '1', 'X-Agent-Session': sessionKey },
     body: body ? JSON.stringify(body) : undefined
   }).then(function (res) {
     return res.json().catch(function () { return { error: 'رد غير صالح من الخادم' }; }).then(function (data) {
@@ -359,7 +370,7 @@ function hookRow(h) {
     '<td class="cmd">' + esc(h.matcher || '—') + '</td>' +
     '<td class="cmd">' + esc(h.condition || '—') + '</td>' +
     '<td class="cmd">' + esc(h.command) + '</td>' +
-    '<td>' + h.timeout + 's</td>' +
+    '<td>' + esc(h.timeout) + 's</td>' +
     '<td><div class="row" style="flex-wrap:nowrap"><button data-act="hook-edit" data-id="' + esc(h.id) + '">تحرير</button>' +
       (h.builtin ? '' : '<button class="danger" data-act="hook-delete-row" data-id="' + esc(h.id) + '">حذف</button>') + '</div></td></tr>';
 }
@@ -701,10 +712,9 @@ function requestFrom(kind, text, doneMessage, name, folder) {
   return change('POST', '/api/requests', { kind: kind, text: text, name: name || '', folder: folder || '' }, doneMessage);
 }
 
-function newMeta(kind) {
+function newMeta() {
   return {
     name: fieldValue('new-name').trim(),
-    title: fieldValue('new-title').trim(),
     description: fieldValue('new-desc').trim()
   };
 }
@@ -778,9 +788,16 @@ function act(name, el) {
       render();
       return;
     case 'req-approve':
+      // The approval names the plan that is on the screen, so a plan changed after that is refused.
+      if (!planView || planView.id !== el.dataset.id || !planView.hash) {
+        toast('اقرأ الخطة أولاً، ثم وافق.', 'err');
+        act('plan-show', el);
+        return;
+      }
       if (!window.confirm('الموافقة تعني أن الوكيل سيبدأ بناء المشروع الآن. هل تريد المتابعة؟')) { return; }
+      var shownPlan = planView.hash;
       planView = null;
-      change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/decision', { decision: 'approve' }, 'تمت الموافقة. سيبدأ المشغّل البناء على فرع منفصل');
+      change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/decision', { decision: 'approve', planHash: shownPlan }, 'تمت الموافقة. سيبدأ المشغّل البناء على فرع منفصل');
       return;
     case 'req-reject':
       if (!window.confirm('رفض الخطة؟ لن يُبنى المشروع.')) { return; }
@@ -857,7 +874,7 @@ function act(name, el) {
       render();
       return;
     case 'create-skill':
-      var s = newMeta('skill');
+      var s = newMeta();
       if (!s.name) { toast('اكتب اسم المهارة أولاً', 'err'); return; }
       requestFrom('skill', s.description, 'تم إرسال طلب المهارة', s.name).then(function () {
         showNew.skill = false;

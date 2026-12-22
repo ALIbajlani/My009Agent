@@ -17,9 +17,9 @@ var WORKER = path.join(AGENT, 'tools', 'worker.js');
 var FAKE_CLAUDE = path.join(__dirname, 'fake-claude.js');
 
 var HAIKU = 'claude-haiku-5-5';
-var SONNET = 'claude-sonnet-5-5';
-var OPUS = 'claude-opus-5-5';
-var FABLE = 'claude-fable-5-1';
+var SONNET = 'claude-sonnet-5-6';
+var OPUS = 'claude-opus-5-6';
+var FABLE = 'claude-fable-5-2';
 
 function ensureDir(dir) {
   if (fs.existsSync(dir)) { return; }

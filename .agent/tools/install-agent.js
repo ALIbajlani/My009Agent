@@ -4,7 +4,7 @@
 //   node .agent/tools/install-agent.js <project-folder> [--no-graph]
 //
 // What it does:
-//   1. copies .agent/ (not runtime state, not custom hook scripts) and AGENT_GUIDE.md
+//   1. copies .agent/ (not runtime state, not custom hook scripts), AGENT_GUIDE.md and node-agent009.cmd
 //   2. keeps the project's own hooks: each one becomes a managed entry in the registry
 //   3. adds an agent section to CLAUDE.md, without touching the project's existing text
 //   4. syncs .claude/settings.json and the managed blocks in CLAUDE.md
@@ -20,7 +20,9 @@ var childProcess = require('child_process');
 
 var SOURCE = path.resolve(__dirname, '..', '..');
 var SKIP = ['.agent/state', '.agent/memory','.agent/hooks/custom', '.agent/ui/test'];
-var EXTRA_FILES = ['AGENT_GUIDE.md'];
+// node-agent009.cmd names the Node that has SQLite. Without it the installed agent keeps its
+// requests in requests.json only, and its messages point at a launcher that is not there.
+var EXTRA_FILES = ['AGENT_GUIDE.md', 'node-agent009.cmd'].filter(function (rel) { return fs.existsSync(path.join(SOURCE, rel)); });
 var IGNORE_LINES = ['node_modules/', '.env', 'graphify-out/', '.agent/state/', '.claude/settings.local.json'];
 // Broad rules that suit this repository only. Another project grants them itself.
 var NOT_SHARED = ['Read', 'Edit', 'Write', 'Bash(git checkout *)', 'Bash(git add *)'];
@@ -32,7 +34,7 @@ var SECTION = [
   '',
   'This project uses the local agent in `.agent/`. Full guide: [AGENT_GUIDE.md](AGENT_GUIDE.md).',
   '',
-  '- Open the control panel with `node .agent/ui/server.js`, then go to http://127.0.0.1:4317.',
+  '- Open the control panel with `node .agent/ui/server.js`, then open the link it prints (it has `?k=`). Without that link the panel only shows.',
   '- Describe new modes, hooks, or skills in the panel\'s request inbox. The agent builds them.',
   '- At the start of a session, start a Monitor on `node .agent/tools/requests.js watch`.',
   '- Use the knowledge graph before reading source: `node .agent/tools/graph-deps.js <file> [--in]`.',
@@ -112,15 +114,20 @@ function importProjectHooks(target, server) {
   if (!settings) { fail('.claude/settings.json is not valid JSON. Fix it, then run the installer again.'); }
 
   var registry = server.readHooks();
+  // The same command may be registered for two events or two matchers: each is its own hook.
+  function keyOf(event, matcher, condition, command) { return [event, matcher || '', condition || '', command].join('\n'); }
   var known = {};
-  registry.forEach(function (h) { known[h.command] = true; });
+  registry.forEach(function (h) { known[keyOf(h.event, h.matcher, h.condition, h.command)] = true; });
 
   var added = 0;
+  var otherKinds = 0;
   Object.keys(settings.hooks || {}).forEach(function (event) {
     (settings.hooks[event] || []).forEach(function (group) {
       (group.hooks || []).forEach(function (hook) {
-        if (hook.type !== 'command' || !hook.command || known[hook.command]) { return; }
-        known[hook.command] = true;
+        if (hook.type !== 'command' || !hook.command) { otherKinds++; return; }
+        var key = keyOf(event, group.matcher, hook['if'], hook.command);
+        if (known[key]) { return; }
+        known[key] = true;
         added++;
         registry.push({
           id: 'imported-' + Date.now().toString(36) + '-' + added,
@@ -130,13 +137,22 @@ function importProjectHooks(target, server) {
           matcher: group.matcher || '',
           condition: hook['if'] || '',
           command: hook.command,
-          timeout: hook.timeout || 60,
+          timeout: Number(hook.timeout) > 0 ? Number(hook.timeout) : 60,
           statusMessage: hook.statusMessage || ''
         });
       });
     });
   });
 
+  // The panel manages command hooks only, and the sync rewrites the whole hooks section. The
+  // project's file is kept beside it, so a hook of another kind can be put back by hand.
+  if (otherKinds > 0) {
+    var kept = settingsFile + '.before-agent';
+    // A copy from an earlier install does not hold a hook that was added since.
+    if (fs.existsSync(kept) && fs.readFileSync(kept, 'utf8') !== fs.readFileSync(settingsFile, 'utf8')) { kept += '-' + Date.now(); }
+    if (!fs.existsSync(kept)) { fs.copyFileSync(settingsFile, kept); }
+    console.log('  NOTE: ' + otherKinds + ' hook(s) that are not commands are not managed by the panel and were removed. The original file is kept as ' + kept);
+  }
   if (added > 0) { server.writeHooks(registry); }
   return added;
 }

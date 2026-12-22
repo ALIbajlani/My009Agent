@@ -1,5 +1,5 @@
 'use strict';
-// Explicit, programmatic staging engine. NOT connected to worker approval or Claude.
+// The staging engine of worker.js parallel-build: each task in its own worktree, merged on a staging branch.
 // Only a trusted caller may supply execute(task, worktree).
 var cp = require('child_process');
 var fs = require('fs');
@@ -56,8 +56,9 @@ async function run(plan, options) {
           var inspection = GUARD.check(dir,task.affectedFiles,repository);
           if (!inspection.ok) throw Error('Unauthorized changes in '+id+': '+inspection.unauthorized.join(', '));
           if (!inspection.changed.length) throw Error('Task made no changes: '+id);
-          // Add only declared files, not arbitrary untracked files.
-          git(dir,['add','-A','--'].concat(task.affectedFiles));
+          // Add only the declared files that changed. Naming a declared file that the task did
+          // not create would make git refuse the whole add.
+          git(dir,['add','-A','--'].concat(inspection.changed));
           var staged = git(dir,['diff','--cached','--name-only','-z']);
           if (!staged) throw Error('No staged changes: '+id);
           // Recheck index after staging, including symlinks and renamed paths.

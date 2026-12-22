@@ -79,7 +79,6 @@ function build(root) {
   if (!Array.isArray(requests)) { requests = []; }
   var events = tailJsonl(path.join(state, 'events.jsonl'), 512 * 1024, 90).map(safeEvent);
   var agent = json(path.join(state, 'agent.json'), {});
-  var last = events.length ? events[events.length - 1] : null;
   var latestStatus = null;
   events.forEach(function (e) { if (e.type === 'agent.status' || e.type === 'task.started' || e.type === 'task.ended') { latestStatus = e; } });
   var fresh = latestStatus && latestStatus.timestamp && Date.now() - Number(latestStatus.timestamp) < 90000;

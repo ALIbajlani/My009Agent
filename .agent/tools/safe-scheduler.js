@@ -1,7 +1,7 @@
 'use strict';
-// Conservative preview only. No task execution, no writes, no parallel workers.
+// Groups the tasks of a plan into waves that touch different files. It runs nothing itself:
+// worker.js uses it for preview-schedule and for parallel-build.
 var TASKS = require('./task-decomposer.js');
-var path = require('path');
 function normalizeFile(file) {
   if (typeof file !== 'string' || !file || file.indexOf('\0') !== -1) { return null; }
   var p = file.replace(/\\/g, '/');
@@ -19,7 +19,6 @@ function preview(plan, maxParallel) {
     var selected = [], locked = {}, reasons = {};
     var unknown = ready.filter(function (t) { var files = t.affectedFiles || []; return !files.length || files.some(function (f) { return !normalizeFile(f); }); });
     if (unknown.length) {
-      selected = [unknown[0]];
       reasons[unknown[0].id] = 'exclusive-unknown-files';
       waves.push({tasks:[unknown[0].id],exclusive:true,deferred:reasons});
       done[unknown[0].id] = true;
