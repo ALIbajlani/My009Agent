@@ -8,6 +8,9 @@
 //   node .agent/tools/requests.js watch               print one line per new pending request, keep running
 'use strict';
 
+// The requests are stored in SQLite, which the system node may not have.
+if (require.main === module) { require('../core/storage/runtime.js').ensure(); }
+
 var fs = require('fs');
 var path = require('path');
 var server = require(path.resolve(__dirname, '..', 'ui', 'server.js'));

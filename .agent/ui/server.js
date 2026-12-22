@@ -6,6 +6,9 @@
 //   node .agent/ui/server.js --sync    regenerate managed settings and CLAUDE.md blocks, then exit
 'use strict';
 
+// The requests are stored in SQLite, which the system node may not have.
+if (require.main === module) { require('../core/storage/runtime.js').ensure(); }
+
 var fs = require('fs');
 var path = require('path');
 var http = require('http');

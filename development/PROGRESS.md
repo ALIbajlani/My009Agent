@@ -13,7 +13,7 @@ Phase 01C Execution Parity: 100%
 Phase 01D Quality Baseline: 100%
 Phase 01E Plans and Reviews: 100%
 Phase 01F Doctor and Stabilization: 100%
-Phase 02 Database: 0%
+Phase 02 Database: 100%
 Phase 03 Recovery: 0%
 Phase 04 Core: 0%
 Phase 05 Quality: 0%
@@ -22,8 +22,8 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 40% (6 of 15 implementation milestones: PHASE 01A to 01F)
-Current: PHASE 01F - COMPLETED (read-only doctor; PHASE 01 is complete), awaiting the owner's decision on ADR-OPEN-02 before PHASE 02
+Overall V2: 47% (7 of 15 implementation milestones: PHASE 01A to 01F, 02)
+Current: PHASE 02 - COMPLETED (requests stored in SQLite, requests.json kept as a mirror), awaiting human approval of PHASE 03
 ```
 
 Notes:
@@ -152,9 +152,19 @@ Notes:
 - Report: `development/reports/PHASE-01F-REPORT.md`.
 - Status: COMPLETED. PHASE 01 (01A to 01F) is complete.
 
+### PHASE 02 — SQLite and Persistence (2026-12-22)
+- New `.agent/core/storage/request-store.js` and `runtime.js`; the guarded writer stores requests in `.agent/state/agent009.db`.
+- `requests.json` is a mirror; a change in it from outside is backed up and taken in; broken JSON is refused.
+- Entry scripts started on an old Node start themselves again on Node 24.
+- New `.agent/tools/db.js` (status, export); the doctor checks the database.
+- Two tables instead of the fifteen in the design (D-046). Report: `development/reports/PHASE-02-REPORT.md`.
+- Status: COMPLETED.
+
 ## Next phase (not started)
 
-PHASE 02 — Database. ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
+PHASE 03 — Recovery and Resume. It needs its own approval.
+
+Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has
 `node:sqlite`. The system `node` (v8.17.0) is unchanged. The owner also approved, on the same day, the
 edits to `review-rules.md`, `project-builder.md`, `README.md`, and `AGENT_GUIDE.md`; they are done.

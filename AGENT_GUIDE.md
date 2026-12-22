@@ -52,7 +52,9 @@ graphify --help
 node .agent/tools/doctor.js
 ```
 
-`doctor.js` is read-only. It checks Node, git, the `claude` command, the hook scripts, and the requests file, and exits with 1 when something must be fixed. `node-agent009.cmd` runs a script with Node 24, which the parallel build needs.
+The requests are stored in a SQLite database, `.agent/state/agent009.db`; `requests.json` beside it is a mirror that is written after every change. `node .agent/tools/db.js status` checks the database and `db.js export` prints what it holds. A script started with an old `node` starts itself again on the Node that `node-agent009.cmd` names.
+
+`doctor.js` is read-only. It checks Node, git, the `claude` command, the hook scripts, the database, and the requests file, and exits with 1 when something must be fixed. `node-agent009.cmd` runs a script with Node 24, which the parallel build needs.
 
 ## 3. First run
 

@@ -14,6 +14,9 @@
 // CLAUDE_BIN overrides the claude command (the tests use a fake one).
 'use strict';
 
+// The requests are stored in SQLite, which the system node may not have.
+if (require.main === module) { require('../core/storage/runtime.js').ensure(); }
+
 var fs = require('fs');
 var path = require('path');
 var os = require('os');

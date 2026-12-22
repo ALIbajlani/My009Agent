@@ -8,10 +8,13 @@
 // It runs no command of a target project and makes no model call.
 'use strict';
 
+if (require.main === module) { require('../core/storage/runtime.js').ensure(); }
+
 var fs = require('fs');
 var path = require('path');
 var childProcess = require('child_process');
 var ADAPTER = require('../core/state-machine/legacy-state-adapter.js');
+var STORE = require('../core/storage/request-store.js');
 
 var PARALLEL_NODE = 18;
 var STUCK_AFTER_MS = 2 * 60 * 60 * 1000;   // a build is stopped after one hour, so two means stuck
@@ -26,7 +29,7 @@ function checkNode() {
   var major = Number(process.versions.node.split('.')[0]);
   var sqlite = false;
   try { require('node:sqlite'); sqlite = true; } catch (err) { sqlite = false; }
-  var note = 'Node ' + process.version + '; node:sqlite ' + (sqlite ? 'available' : 'not available') + ' (information for PHASE 02)';
+  var note = 'Node ' + process.version + '; node:sqlite ' + (sqlite ? 'available' : 'not available') + '';
   if (major < PARALLEL_NODE) {
     return row('node', 'WARN', note + '. parallel-build and the node:test suites need Node ' + PARALLEL_NODE + ' or newer: use node-agent009.cmd');
   }
@@ -98,10 +101,23 @@ function checkState(base, now) {
   return rows;
 }
 
+function checkDatabase(base) {
+  var file = path.join(base, '.agent', 'state', 'requests.json');
+  if (!STORE.available()) { return row('database', 'WARN', 'this Node has no SQLite, so requests are kept in requests.json only. Use node-agent009.cmd'); }
+  if (!fs.existsSync(STORE.dbFile(file))) { return row('database', 'OK', 'not created yet; the first change to a request creates it'); }
+  var status;
+  try { status = STORE.status(file); }
+  catch (err) { return row('database', 'FAIL', 'the database cannot be opened: ' + err.message + '. requests.json and .agent/state/backup/ hold copies.'); }
+  if (status.integrity !== 'ok') { return row('database', 'FAIL', 'integrity check: ' + status.integrity); }
+  var note = status.requests + ' requests, ' + status.events + ' events, integrity ok';
+  if (status.mirrorInStep === false) { return row('database', 'WARN', note + '; requests.json differs and will be taken in by the next change'); }
+  return row('database', 'OK', note);
+}
+
 function run(now) {
   var base = root();
   var rows = [checkNode(), checkGit(), checkClaude(), checkHooks(base)].concat(checkState(base, now || Date.now()));
-  rows.push(row('database', 'SKIPPED', 'there is no database before PHASE 02'));
+  rows.push(checkDatabase(base));
   var failed = rows.some(function (r) { return r.status === 'FAIL'; });
   return { ready: !failed, checks: rows };
 }

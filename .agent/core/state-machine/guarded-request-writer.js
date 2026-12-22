@@ -47,6 +47,7 @@ var eventsContract = require('../contracts/events.js');
 var requestContract = require('../contracts/request-contract.js');
 var machine = require('./request-state-machine.js');
 var adapter = require('./legacy-state-adapter.js');
+var store = require('../storage/request-store.js');
 
 var REQUEST_ID_RE = /^req-[A-Za-z0-9-]+$/;
 var DEFAULT_LOCK_TIMEOUT_MS = 5000;
@@ -174,9 +175,12 @@ function readRequestsStrict(file) {
 
 /** Atomic list write: unique temp file in the same directory + rename; original kept on failure. */
 function writeListAtomic(file, list) {
+  writeTextAtomic(file, JSON.stringify(list, null, 2) + '\n');
+}
+
+function writeTextAtomic(file, text) {
   var dir = path.dirname(file);
   ensureDir(dir);
-  var text = JSON.stringify(list, null, 2) + '\n';
   var tmp = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
   try {
     var fd = fs.openSync(tmp, 'wx');
@@ -257,7 +261,8 @@ function withLockedList(file, options, fn) {
     return writerFailure(lock.code, lock.message, { reason: lock.code === 'CONCURRENCY_CONFLICT' ? 'lock_timeout' : 'lock_error' }, { phase: lock.code === 'CONCURRENCY_CONFLICT' ? 'state' : 'workspace' });
   }
   try {
-    var read = readRequestsStrict(file);
+    // With SQLite (Node 22.5 or newer) the database is the source and the file is its mirror.
+    var read = store.available() ? store.read(file, readRequestsStrict) : readRequestsStrict(file);
     if (!read.ok) {
       return writerFailure(read.code, read.message, { reason: read.reason || 'read_failed', file: file }, { phase: read.code === 'VALIDATION_FAILED' ? 'state' : 'workspace' });
     }
@@ -308,6 +313,7 @@ function persistResultEvents(result, opts, file) {
       opts.eventsWriter(eventsFile, result.events);
     } else {
       appendEventsSync(eventsFile, result.events);
+      if (store.available()) { store.appendEvents(file, result.events); }
     }
     result.eventsPersisted = true;
   } catch (err) {
@@ -323,6 +329,8 @@ function writeGuardedList(file, newList, opts, requestId, previous) {
   try {
     if (typeof opts.writeList === 'function') {
       opts.writeList(file, newList);
+    } else if (store.available()) {
+      store.write(file, newList, writeTextAtomic);
     } else {
       writeListAtomic(file, newList);
     }
