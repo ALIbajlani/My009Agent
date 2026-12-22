@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 73% (11 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07; PHASE 04 skipped by the user; a first slice of PHASE 08 is done and not counted)
+Overall V2: 80% (12 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07, 08; PHASE 04 skipped by the user)
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -199,9 +199,16 @@ Notes:
 - Not built: success memory, more lifecycle states, memory search, migration to the database (D-071 to D-074). Report: `development/reports/PHASE-07-REPORT.md`.
 - Status: COMPLETED (reduced scope).
 
+### PHASE 08 — Control panel, second slice (2026-12-22)
+- "Show changes" on a built or reviewed request: `GET /api/requests/<id>/diff`, the same tree the review reads, so new files are shown with their text.
+- The budget can be changed from the card of a request that stopped on it (`control` action `budget`).
+- 1 new case in `.agent/ui/test/recovery.test.js` (9 in all).
+- Not built: live push (SSE), task graph, run history comparison, doctor view (D-075 to D-077). Report: `development/reports/PHASE-08-REPORT.md`.
+- Status: COMPLETED (reduced scope).
+
 ## Next phase (not started)
 
-PHASE 08 — the rest of the control panel. It needs its own approval.
+PHASE 09 — Companion. It needs its own approval.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

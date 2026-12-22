@@ -331,7 +331,7 @@ Rules the tools enforce:
 - `worker.js resume <id>` continues a paused or interrupted build after the tasks that are completed.
 - `worker.js pause <id>` stops a running build after the task it is on. `worker.js cancel <id> "<reason>"` cancels a request; its branch is kept.
 - `worker.js budget <id> <calls>` limits how many model calls a request may make (0 lifts the limit). A build that reaches the limit pauses before the next task; raise the budget, then `resume`. `.agent/state/budget.json` (`{"maxModelCalls": 40}`) sets a limit for every request.
-- The control panel has the same three controls on each request card (pause, continue, cancel), and shows the acceptance criteria, quality checks and review result there. They need the session link, like approving a plan.
+- The control panel has the same three controls on each request card (pause, continue, cancel), and shows the acceptance criteria, quality checks and review result there. They need the session link, like approving a plan. A built or reviewed request has a "show changes" button, and a request that stopped on its budget has a button to change it.
 
 ### Running without an open session
 

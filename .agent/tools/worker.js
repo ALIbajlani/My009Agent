@@ -817,7 +817,7 @@ function finish(id) {
 
 // ---------- entry ----------
 
-module.exports = { buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE,BUILD_RULES_FILE: BUILD_RULES_FILE, REVIEW_RULES_FILE: REVIEW_RULES_FILE };
+module.exports = { workTree: workTree, buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE,BUILD_RULES_FILE: BUILD_RULES_FILE, REVIEW_RULES_FILE: REVIEW_RULES_FILE };
 
 if (require.main === module) {
   var args = process.argv.slice(2);

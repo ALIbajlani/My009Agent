@@ -444,10 +444,13 @@ function detailBlock(r) {
     parts.push('<div class="muted">الميزانية: ' + esc((r.usage || []).length) + ' من ' + esc(r.budget.maxModelCalls) + ' استدعاء للنموذج</div>');
   }
   if (r.budgetStop && r.executionStatus === 'paused') {
-    parts.push('<div><span class="badge warn">توقف: بلغ الميزانية</span> <span class="muted">ارفعها بالأمر <code>worker.js budget ' + esc(r.id) + ' &lt;عدد&gt;</code> ثم استكمل البناء.</span></div>');
+    parts.push('<div><span class="badge warn">توقف: بلغ الميزانية</span> <button data-act="req-budget" data-id="' + esc(r.id) + '">تغيير الميزانية</button> <span class="muted">ثم استكمل البناء.</span></div>');
   }
   if ((r.completedTasks || []).length && r.status !== 'done') {
     parts.push('<div class="muted">المهام المنجزة: <code>' + esc(r.completedTasks.join(', ')) + '</code></div>');
+  }
+  if (r.branch && (r.status === 'built' || r.status === 'reviewed')) {
+    parts.push('<div><button data-act="diff-show" data-id="' + esc(r.id) + '">عرض التغييرات</button></div>');
   }
   return parts.length ? '<div class="detail">' + parts.join('') + '</div>' : '';
 }
@@ -494,8 +497,8 @@ function viewRequests() {
       usageLine(r.usage) + '</div>';
   }).join('');
   var planBlock = planView ?
-    '<div class="card" style="margin-bottom:16px"><div class="row"><h3>الخطة</h3><span class="spacer"></span>' +
-    '<button data-act="plan-close">إغلاق</button></div><pre>' + esc(planView.content) + '</pre></div>' : '';
+    '<div class="card" style="margin-bottom:16px"><div class="row"><h3>' + (planView.title ? 'التغييرات <span class="muted" dir="ltr">' + esc(planView.title) + '</span>' : 'الخطة') + '</h3><span class="spacer"></span>' +
+    '<button data-act="plan-close">إغلاق</button></div><pre dir="ltr">' + esc(planView.content) + '</pre></div>' : '';
   return '<h2>الطلبات</h2>' + planBlock +
     '<p class="muted">اكتب الفكرة بلغتك. يبني الوكيل الخطاف أو الوضع أو المهارة، ويسجّله في الإعدادات، ثم تظهر النتيجة هنا.</p>' +
     '<div class="card" style="margin-bottom:16px"><div class="field"><label>نوع الطلب</label><select id="req-kind">' + kinds + '</select></div>' +
@@ -749,6 +752,18 @@ function act(name, el) {
       return;
     case 'hook-request':
       requestFrom('hook', $('#hook-request-text').value, 'تم إرسال طلب الخطاف');
+      return;
+    case 'diff-show':
+      api('GET', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/diff').then(function (d) {
+        planView = d;
+        render();
+        window.scrollTo(0, 0);
+      }).catch(function (e) { toast(e.message, 'err'); });
+      return;
+    case 'req-budget':
+      var calls = window.prompt('أقصى عدد لاستدعاءات النموذج لهذا الطلب (0 = بلا حد):', '0');
+      if (calls === null) { return; }
+      change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/control', { action: 'budget', calls: calls.trim() }, 'تم تغيير الميزانية');
       return;
     case 'plan-show':
       api('GET', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/plan').then(function (d) {

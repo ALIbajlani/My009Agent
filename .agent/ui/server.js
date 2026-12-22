@@ -291,8 +291,9 @@ function decideRequest(id, decision) {
 
 // Pause, continue, or cancel a build from the panel. The worker's own commands do the work, so
 // the panel and the command line follow the same rules.
-function controlRequest(id, action) {
-  if (['pause', 'resume', 'cancel'].indexOf(action) === -1) { throw httpError(400, 'الإجراء يجب أن يكون pause أو resume أو cancel'); }
+function controlRequest(id, action, calls) {
+  if (['pause', 'resume', 'cancel', 'budget'].indexOf(action) === -1) { throw httpError(400, 'الإجراء يجب أن يكون pause أو resume أو cancel أو budget'); }
+  if (action === 'budget' && !/^\d{1,6}$/.test(String(calls))) { throw httpError(400, 'الميزانية عدد صحيح، و0 يعني بلا حد'); }
   if (!readRequests().some(function (r) { return r.id === id; })) { throw httpError(404, 'الطلب غير موجود'); }
   var worker = path.join(__dirname, '..', 'tools', 'worker.js');
   if (action === 'resume') {
@@ -300,7 +301,8 @@ function controlRequest(id, action) {
     childProcess.spawn(process.execPath, [worker, 'resume', id], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     return;
   }
-  var args = action === 'cancel' ? [worker, 'cancel', id, 'cancelled from the control panel'] : [worker, 'pause', id];
+  var args = action === 'cancel' ? [worker, 'cancel', id, 'cancelled from the control panel']
+    : action === 'budget' ? [worker, 'budget', id, String(calls)] : [worker, 'pause', id];
   var out = childProcess.spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 60000 });
   if (out.status !== 0) { throw httpError(409, String(out.stderr || out.stdout || 'the worker refused').trim().slice(0, 500)); }
 }
@@ -418,6 +420,31 @@ function readPlan(id) {
     : path.join(match.folder, 'PLAN.md');
   if (!fs.existsSync(file)) { throw httpError(404, 'خطة الطلب غير موجودة'); }
   return { id: id, content: readText(file) };
+}
+
+var DIFF_LIMIT = 200000;
+
+// What a build changed, for the user to read before the review or the finish. Read-only.
+function readDiff(id) {
+  var match = readRequests().filter(function (r) { return r.id === id; })[0];
+  if (!match || !match.folder || !fs.existsSync(match.folder)) { throw httpError(404, 'لا يوجد مجلد مشروع لهذا الطلب'); }
+  // Names come from the state file. A name is checked before git sees it, so it cannot act as an option.
+  var names = match.parallelStaged ? [match.parallelBaseCommit, match.parallelCommit] : [match.baseBranch];
+  if (!match.branch || names.some(function (n) { return !/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(String(n || '')); })) {
+    throw httpError(409, 'لم يُبنَ هذا الطلب بعد');
+  }
+  function git(args) {
+    var out = childProcess.spawnSync('git', args, { cwd: match.folder, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+    if (out.status !== 0) { throw httpError(409, 'تعذّرت قراءة التغييرات: ' + String(out.stderr || '').trim().slice(0, 300)); }
+    return out.stdout;
+  }
+  // A serial build leaves its work in the folder, some of it not yet in git. The worker's tree of
+  // the folder holds those files too, and it is what the review reads.
+  var tree = match.parallelStaged ? names[1] : require(path.join(__dirname, '..', 'tools', 'worker.js')).workTree(match.folder);
+  if (!/^[0-9a-f]{40,64}$/.test(tree)) { throw httpError(409, 'تعذّرت قراءة ملفات المشروع'); }
+  var text = git(['diff', names[0], tree, '--']);
+  return { id: id, title: 'Changes of ' + match.branch + ' against ' + (match.parallelStaged ? names[0].slice(0, 10) : names[0]),
+    content: text.length > DIFF_LIMIT ? text.slice(0, DIFF_LIMIT) + '\n… (cut: the changes are longer than ' + DIFF_LIMIT + ' characters)' : text };
 }
 
 function deleteRequest(id) {
@@ -875,7 +902,7 @@ function dispatch(method, p, body, res) {
     return mutate(res, function () { decideRequest(m[1], body.decision); });
   }
   if ((m = p.match(/^\/api\/requests\/([^/]+)\/control$/)) && method === 'POST') {
-    return mutate(res, function () { controlRequest(m[1], body.action); });
+    return mutate(res, function () { controlRequest(m[1], body.action, body.calls); });
   }
   if (method === 'POST' && p === '/api/memory/decisions') {
     return mutate(res, function () { addDecision(body); });
@@ -888,6 +915,9 @@ function dispatch(method, p, body, res) {
   }
   if ((m = p.match(/^\/api\/memory\/proposals\/([^/]+)\/decision$/)) && method === 'POST') {
     return mutate(res, function () { decideProposal(m[1], body); });
+  }
+  if ((m = p.match(/^\/api\/requests\/([^/]+)\/diff$/)) && method === 'GET') {
+    return send(res, 200, readDiff(m[1]));
   }
   if ((m = p.match(/^\/api\/requests\/([^/]+)\/plan$/)) && method === 'GET') {
     return send(res, 200, readPlan(m[1]));
@@ -1013,6 +1043,7 @@ module.exports = {
   decideRequest: decideRequest,
   deleteRequest: deleteRequest,
   controlRequest: controlRequest,
+  readDiff: readDiff,
   addDecision: addDecision,
   revokeDecision: revokeDecision,
   renewDecision: renewDecision,

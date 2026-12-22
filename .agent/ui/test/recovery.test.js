@@ -180,6 +180,32 @@ test('the panel pauses and cancels a request through the worker, and refuses an 
   assert.strictEqual(stored(w).status, 'cancelled');
 });
 
+test('the panel shows what a build changed, and sets a budget through the worker', function () {
+  var w = newWorld();
+  process.env.AGENT_ROOT = w.root;
+  var serverFile = path.join(AGENT, 'ui', 'server.js');
+  delete require.cache[require.resolve(serverFile)];
+  var server = require(serverFile);
+  assert.throws(function () { server.readDiff('req-r'); }, 'nothing was built yet');
+  assert.throws(function () { server.readDiff('req-none'); });
+  assert.strictEqual(worker(w, ['run-once']).status, 0);
+  var diff = server.readDiff('req-r');
+  assert.ok(diff.content.indexOf('+built by fake claude') !== -1, 'a new file that git does not track yet is shown with its text: ' + diff.content);
+  assert.ok(/^Changes of agent\/req-r against /.test(diff.title), diff.title);
+
+  var list = JSON.parse(fs.readFileSync(w.file, 'utf8'));
+  list[0].baseBranch = '--output=stolen.txt';
+  fs.writeFileSync(w.file, JSON.stringify(list, null, 2), 'utf8');
+  delete require.cache[require.resolve(serverFile)];
+  server = require(serverFile);
+  assert.throws(function () { server.readDiff('req-r'); }, 'a branch name is never read as a git option');
+  assert.ok(!fs.existsSync(path.join(w.project, 'stolen.txt')));
+
+  server.controlRequest('req-r', 'budget', 7);
+  assert.strictEqual(stored(w).budget.maxModelCalls, 7);
+  assert.throws(function () { server.controlRequest('req-r', 'budget', '7; rm'); });
+});
+
 test('the request card shows the criteria, the checks, the review, and the controls', function () {
   var html = fs.readFileSync(path.join(AGENT, 'ui', 'index.html'), 'utf8');
   var script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
