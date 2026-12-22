@@ -37,7 +37,7 @@ MySubAgent/
 ├── AGENT_GUIDE.md            دليل الاستخدام
 ├── AgentName.txt             اسم الوكيل
 ├── install-agent.bat         تثبيت الوكيل في مشروع آخر
-├── node-agent009.cmd         تشغيل بـ Node 20
+├── node-agent009.cmd         تشغيل بـ Node 24
 ├── .gitignore
 ├── .claude/settings.json     الخطافات والصلاحيات
 ├── .agent/

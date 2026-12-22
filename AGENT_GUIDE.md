@@ -49,7 +49,10 @@ Check the environment:
 ```
 node --version
 graphify --help
+node .agent/tools/doctor.js
 ```
+
+`doctor.js` is read-only. It checks Node, git, the `claude` command, the hook scripts, and the requests file, and exits with 1 when something must be fixed. `node-agent009.cmd` runs a script with Node 24, which the parallel build needs.
 
 ## 3. First run
 
@@ -311,6 +314,10 @@ Rules the tools enforce:
 - The agent cannot approve its own plan. The approval command does not exist; approval is a panel endpoint.
 - Every project works on its own branch, `agent/<id>`. The worker refuses to commit anywhere else.
 - A request finishes only with a review verdict of OK.
+- The reviewer starts with a `VERDICT:` line and ends with a json result (summary, issues, and one answer for each acceptance criterion of the plan). A result that is broken or contradicts itself is an error, and the request does not finish. The result is saved in `.agent/state/reviews/<id>.json` with the identity of what was reviewed.
+- A plan may end with a section `## Acceptance Criteria`. The criteria are stored when you approve the plan.
+- Set `taskCheck` (`npm-test` or `node-test`) on a request with a task plan to run the project's tests after each task, in the serial and the parallel build. A failed check gets one repair attempt with a stronger model.
+- A review does not change the project's git index. The files are staged only by `finish`.
 - Permissions in `.claude/settings.json` deny `git push`, `git merge`, `git rebase`, `git reset --hard`, recursive deletes, and reading `.env` or `.pem` files.
 - The worker never pushes or merges. Review the branch in git and merge it yourself.
 

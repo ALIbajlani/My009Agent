@@ -16,7 +16,7 @@ A local-first agent system on top of Claude Code: a control panel, plan approval
 
 ## المتطلبات
 
-- Windows، و Node.js 20 أو أحدث
+- Windows، و Node.js 20 أو أحدث (المشغّل `node-agent009.cmd` يستعمل Node 24)
 - Claude Code مثبّت ومسجّل الدخول
 - git
 - اختياري: `graphify` لخريطة الكود
@@ -60,6 +60,8 @@ companion\start-companion.bat
 node .agent/ui/test/memory.test.js      # أو أي ملف في .agent/ui/test
 node companion/test/run-all.js
 ```
+
+للتأكد من سلامة البيئة دون تغيير أي شيء: `node .agent/tools/doctor.js`.
 
 ## المستندات
 

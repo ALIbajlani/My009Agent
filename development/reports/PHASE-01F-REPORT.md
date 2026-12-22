@@ -52,7 +52,7 @@ Correction: the reports of 01C, 01D, and 01E counted one test file too many (24,
 
 - Node v20.18.0 (the `node-agent009.cmd` runtime): everything passes. `node:sqlite` is not available.
 - Node v8.17.0 (the system `node`, which runs the hooks): the hooks, `requests.js`, the serial worker, and the doctor work. The parallel build does not.
-- Node 24: NOT RUN. It is not installed, and installing a runtime needs the owner's approval.
+- Node v24.18.0: correction, it was already installed by nvm. After the owner's approval (2026-12-22) all suites were run on it and pass, `node:sqlite` works (SQLite 3.53.1), and `node-agent009.cmd` now points to it. The system `node` is unchanged.
 
 ## 5. Not done
 

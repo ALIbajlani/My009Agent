@@ -50,21 +50,11 @@ function parse(text, reviewedIdentity) {
   return { verdict: result.verdict, format: 'structured', summary: result.summary, issues: result.issues, requirements: result.requirements };
 }
 
-// What the worker adds to the review message. The rules file is not changed: it is cached.
+// What the worker adds to the review message: the criteria of the approved plan. The form of
+// the result is in .agent/prompts/review-rules.md, which is cached.
 function instructions(criteria) {
-  var lines = [
-    '',
-    'After the findings, end your answer with one json block in this exact form:',
-    '```json',
-    '{"verdict":"OK or BLOCKER","summary":"one or two sentences","issues":[{"severity":"blocker, major or minor","file":"path","line":1,"message":"what is wrong"}],"requirements":[{"criterion":"the criterion text","status":"met, not_met or unclear","note":"why"}]}',
-    '```',
-    'The verdict in the block must be the same as the first line. "file", "line" and "note" are optional. Use empty lists when there is nothing to report.'
-  ];
-  if (criteria && criteria.length) {
-    lines.push('Give one entry in "requirements" for each acceptance criterion of the approved plan:');
-    criteria.forEach(function (criterion) { lines.push('- ' + criterion); });
-  }
-  return lines.join('\n');
+  if (!criteria || !criteria.length) { return ''; }
+  return '\nAcceptance criteria of the approved plan:\n' + criteria.map(function (criterion) { return '- ' + criterion; }).join('\n');
 }
 
 // The saved record of a review, bound to what was reviewed.

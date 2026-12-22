@@ -154,5 +154,7 @@ Notes:
 
 ## Next phase (not started)
 
-PHASE 02 — Database. It needs the owner's decision on ADR-OPEN-02 (the Node runtime for SQLite):
-`node:sqlite` is not available on the installed Node v20.18.0 or v8.17.0.
+PHASE 02 — Database. ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
+application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has
+`node:sqlite`. The system `node` (v8.17.0) is unchanged. The owner also approved, on the same day, the
+edits to `review-rules.md`, `project-builder.md`, `README.md`, and `AGENT_GUIDE.md`; they are done.
