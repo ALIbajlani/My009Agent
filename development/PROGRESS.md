@@ -12,7 +12,7 @@ Phase 01B State Machine: 100%
 Phase 01C Execution Parity: 100%
 Phase 01D Quality Baseline: 100%
 Phase 01E Plans and Reviews: 100%
-Phase 01F Doctor and Stabilization: 0%
+Phase 01F Doctor and Stabilization: 100%
 Phase 02 Database: 0%
 Phase 03 Recovery: 0%
 Phase 04 Core: 0%
@@ -22,8 +22,8 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 33% (5 of 15 implementation milestones: PHASE 01A, 01B, 01C, 01D, 01E)
-Current: PHASE 01E - COMPLETED (acceptance criteria, structured review result, review that does not change the git index), awaiting human approval of PHASE 01F
+Overall V2: 40% (6 of 15 implementation milestones: PHASE 01A to 01F)
+Current: PHASE 01F - COMPLETED (read-only doctor; PHASE 01 is complete), awaiting the owner's decision on ADR-OPEN-02 before PHASE 02
 ```
 
 Notes:
@@ -141,8 +141,18 @@ Notes:
 - New `.agent/ui/test/review.test.js` (10 cases). All suites pass on Node v20.18.0.
 - Not done, needs the owner's approval: the prompt changes to `review-rules.md` and `project-builder.md` (see the report, section 6).
 - Report: `development/reports/PHASE-01E-REPORT.md`.
-- Status: COMPLETED. PHASE 01F not started.
+- Status: COMPLETED.
+
+### PHASE 01F — Doctor and Stabilization (2026-12-22)
+- Owner approval: the instruction to continue, session of 2026-12-22.
+- New `.agent/tools/doctor.js` (read-only) and `.agent/ui/test/doctor.test.js` (5 cases).
+- Full regression green on Node v20.18.0; matrix in the report.
+- ADR-OPEN-01 was already resolved as D-026 in PHASE 01B.
+- Not done: Node 24 compatibility run (NOT RUN), `README.md`/`AGENT_GUIDE.md` edits, root `package.json`.
+- Report: `development/reports/PHASE-01F-REPORT.md`.
+- Status: COMPLETED. PHASE 01 (01A to 01F) is complete.
 
 ## Next phase (not started)
 
-PHASE 01F — Doctor and Stabilization (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01F`.
+PHASE 02 — Database. It needs the owner's decision on ADR-OPEN-02 (the Node runtime for SQLite):
+`node:sqlite` is not available on the installed Node v20.18.0 or v8.17.0.

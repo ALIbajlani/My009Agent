@@ -39,7 +39,7 @@
 
 ## 4. Verification
 
-Node v20.18.0: all suites pass — `.agent/ui/test/*.test.js` (25 files; `quality.test.js` 9 passed), `tests/contracts` and `tests/state-machine` (148 cases), `tests/runner-hardening.test.js`, and the companion (69 passed).
+Node v20.18.0: all suites pass — `.agent/ui/test/*.test.js` (24 files; `quality.test.js` 9 passed), `tests/contracts` and `tests/state-machine` (148 cases), `tests/runner-hardening.test.js`, and the companion (69 passed).
 
 Node v8.17.0: the agent tests that do not need `node:test` pass. `quality.test.js` passes 6 cases and skips the 3 that need Node 18 (the parallel build, and `node --test`).
 

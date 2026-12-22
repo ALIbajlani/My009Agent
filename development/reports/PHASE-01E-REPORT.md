@@ -52,7 +52,7 @@ PHASE 01B delivered these parts of the 01E scope in the state machine, so no new
 
 ## 5. Verification
 
-Node v20.18.0: all suites pass — `.agent/ui/test/*.test.js` (26 files; `review.test.js` 10 passed), `tests/contracts` and `tests/state-machine` (148 cases), `tests/runner-hardening.test.js`, and the companion (69 passed).
+Node v20.18.0: all suites pass — `.agent/ui/test/*.test.js` (25 files; `review.test.js` 10 passed), `tests/contracts` and `tests/state-machine` (148 cases), `tests/runner-hardening.test.js`, and the companion (69 passed).
 
 Node v8.17.0: the agent tests that do not need `node:test` pass. `review.test.js` passes 9 cases and skips the parallel one.
 
