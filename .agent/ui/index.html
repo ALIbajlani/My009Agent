@@ -419,6 +419,7 @@ function detailBlock(r) {
         (a.note ? ' <span class="muted">' + esc(a.note) + '</span>' : '') : '') + '</li>';
     }).join('') + '</ul></div>');
   }
+  if (r.qualityProfile) { parts.push('<div class="muted">نوع المشروع: <code>' + esc(r.qualityProfile) + '</code></div>'); }
   var checks = ((r.executionResult && r.executionResult.quality) || []).filter(function (q) { return q.status !== 'SKIPPED'; });
   if (checks.length) {
     var checkLabel = { PASS: 'نجح', FAIL: 'فشل', ERROR: 'خطأ', NOT_APPLICABLE: 'لا ينطبق' };

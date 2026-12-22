@@ -19,6 +19,7 @@ var AGENT = path.resolve(__dirname, '..', '..');
 var WORKER = path.join(AGENT, 'tools', 'worker.js');
 var FAKE_CLAUDE = path.join(__dirname, 'fake-claude.js');
 var QUALITY = require(path.join(AGENT, 'core', 'quality', 'quality-adapter.js'));
+var PROFILES = require(path.join(AGENT, 'core', 'quality', 'profiles.js'));
 var ROUTE = require(path.join(AGENT, 'tools', 'route.js'));
 var MODERN = Number(process.versions.node.split('.')[0]) >= 18;
 
@@ -127,12 +128,29 @@ test('a serial build records a passing check for each task', function () {
   assert.deepStrictEqual(statuses(stored(w)), ['PASS', 'PASS']);
 });
 
-test('a build without a task plan records the check as skipped, not passed', function () {
+test('a build without a task plan runs the chosen check once at the end; with nothing to run it is skipped, not passed', function () {
+  function single(testCode, taskCheck) {
+    var w = newWorld(testCode);
+    var list = JSON.parse(fs.readFileSync(w.file, 'utf8'));
+    delete list[0].taskPlanFile;
+    delete list[0].taskPlanHash;
+    list[0].taskCheck = taskCheck;
+    fs.writeFileSync(w.file, JSON.stringify(list), 'utf8');
+    return { out: worker(w, ['run-once']), record: stored(w) };
+  }
+  // Since phase 05 a single build is checked too; before, its check was only recorded as skipped.
+  var failing = single('process.exit(1);', 'npm-test');
+  assert.notStrictEqual(failing.out.status, 0);
+  assert.strictEqual(failing.record.error.code, 'QUALITY_FAILED');
+  var passing = single(CHECK_BUILT, 'npm-test');
+  assert.strictEqual(passing.out.status, 0, passing.out.stdout + passing.out.stderr);
+  assert.deepStrictEqual(statuses(passing.record), ['PASS']);
+
   var w = newWorld('process.exit(1);');
-  var list = JSON.parse(fs.readFileSync(w.file, 'utf8'));
-  delete list[0].taskPlanFile;
-  delete list[0].taskPlanHash;
-  fs.writeFileSync(w.file, JSON.stringify(list), 'utf8');
+  fs.writeFileSync(path.join(w.project, 'package.json'), '{"name":"fixture"}', 'utf8');
+  git(w.project, ['add', '-A']);
+  git(w.project, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'no tests']);
+  setRequest(w, function (r) { delete r.taskPlanFile; delete r.taskPlanHash; delete r.taskCheck; });
   var out = worker(w, ['run-once']);
   assert.strictEqual(out.status, 0, out.stdout + out.stderr);
   assert.deepStrictEqual(statuses(stored(w)), ['SKIPPED']);
@@ -144,7 +162,7 @@ test('a parallel build runs the same check inside each task worktree', function 
   assert.strictEqual(out.status, 0, out.stdout + out.stderr);
   var record = stored(w);
   assert.strictEqual(record.status, 'built');
-  assert.deepStrictEqual(statuses(record), ['PASS', 'PASS']);
+  assert.deepStrictEqual(statuses(record), ['PASS', 'PASS', 'PASS'], 'each task, then the merged result');
   assert.ok(fs.existsSync(path.join(w.root, '.agent', 'state', 'runs', 'req-q-header-check.log')));
 }, true);
 
@@ -171,6 +189,90 @@ test('a failing check stops both builds the same way, after one repair attempt',
 }, true);
 
 // ---------- runner ----------
+
+// ---------- phase 05: project profiles and the check on the whole result ----------
+
+function setRequest(w, fn) {
+  var list = JSON.parse(fs.readFileSync(w.file, 'utf8'));
+  fn(list[0]);
+  fs.writeFileSync(w.file, JSON.stringify(list, null, 2), 'utf8');
+}
+
+test('a project profile is found from the files of the project', function () {
+  function folder(files) {
+    var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-profile-'));
+    Object.keys(files).forEach(function (name) {
+      if (name.indexOf('/') !== -1) { fs.mkdirSync(path.join(dir, name.split('/')[0])); }
+      fs.writeFileSync(path.join(dir, name), files[name], 'utf8');
+    });
+    return dir;
+  }
+  assert.strictEqual(PROFILES.detect(folder({ 'notes.txt': 'x' })), 'base');
+  assert.strictEqual(PROFILES.detect(folder({ 'requirements.txt': 'flask' })), 'python');
+  assert.strictEqual(PROFILES.detect(folder({ 'package.json': '{"name":"a"}' })), 'nodejs');
+  assert.strictEqual(PROFILES.detect(folder({ 'package.json': '{"dependencies":{"react":"18"}}' })), 'react');
+  assert.strictEqual(PROFILES.detect(folder({ 'package.json': '{"dependencies":{"react":"15.6.2","@microsoft/sp-core-library":"1.4"}}' })), 'spfx');
+  assert.strictEqual(PROFILES.detect(folder({ 'package.json': '{}', 'config/package-solution.json': '{}' })), 'spfx');
+  assert.strictEqual(PROFILES.detect(folder({ 'package.json': 'not json' })), 'base');
+});
+
+test('the project check comes from the request, or from a real test script, and is skipped without installed packages', function () {
+  var withTests = projectWith('process.exit(0);');
+  assert.deepStrictEqual(PROFILES.checks(withTests, {}, []), [{ name: 'projectCheck', check: 'npm-test' }]);
+  assert.strictEqual(PROFILES.checks(withTests, { taskCheck: 'node-test' }, [])[0].check, 'node-test');
+  fs.writeFileSync(path.join(withTests, 'package.json'), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }), 'utf8');
+  assert.strictEqual(PROFILES.checks(withTests, {}, [])[0].check, '');
+  fs.writeFileSync(path.join(withTests, 'package.json'), JSON.stringify({ scripts: { test: 'node check.js' }, dependencies: { leftpad: '1' } }), 'utf8');
+  assert.strictEqual(PROFILES.checks(withTests, {}, [])[0].check, '', 'packages are not installed, so the tests cannot run');
+  assert.strictEqual(PROFILES.checks(withTests, { taskCheck: 'npm-test' }, [])[0].check, 'npm-test', 'the operator asked for it');
+});
+
+test('only an SPFx project gets the compatibility rules, on the files the build changed', function () {
+  var dir = projectWith('process.exit(0);');
+  fs.writeFileSync(path.join(dir, 'old.js'), 'var a = Array.from(list);\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'new.js'), 'var b = Array.from(list);\n', 'utf8');
+  fs.writeFileSync(path.join(dir, 'fine.js'), 'var c = 1;\n', 'utf8');
+  assert.strictEqual(PROFILES.checks(dir, {}, ['new.js']).length, 1, 'a Node project has no compatibility check');
+  fs.mkdirSync(path.join(dir, 'config'));
+  fs.writeFileSync(path.join(dir, 'config', 'package-solution.json'), '{}', 'utf8');
+  var compat = PROFILES.checks(dir, {}, ['new.js', 'gone.js', 'README.md'])[1];
+  assert.deepStrictEqual(compat, { name: 'compat', check: 'compat', files: ['new.js'] });
+  var bad = QUALITY.run({ check: 'compat', cwd: dir, name: 'compat', files: ['new.js'] });
+  assert.strictEqual(bad.status, 'FAIL', bad.output);
+  assert.ok(bad.output.indexOf('Array.from') !== -1);
+  assert.strictEqual(QUALITY.run({ check: 'compat', cwd: dir, name: 'compat', files: ['fine.js'] }).status, 'PASS');
+});
+
+test('a build without a chosen check still runs the project tests at the end, and a failure stops it', function () {
+  var good = newWorld(CHECK_BUILT);
+  setRequest(good, function (r) { delete r.taskCheck; });
+  var out = worker(good, ['run-once']);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  var built = stored(good);
+  assert.strictEqual(built.status, 'built');
+  assert.strictEqual(built.qualityProfile, 'nodejs');
+  assert.deepStrictEqual(built.executionResult.quality.map(function (q) { return q.name + ' ' + q.status; }), ['projectCheck PASS']);
+
+  var bad = newWorld('process.exit(1);');
+  setRequest(bad, function (r) { delete r.taskCheck; });
+  assert.notStrictEqual(worker(bad, ['run-once']).status, 0);
+  var failed = stored(bad);
+  assert.strictEqual(failed.status, 'failed');
+  assert.strictEqual(failed.error.code, 'QUALITY_FAILED');
+  assert.strictEqual(failed.executionResult.quality[0].status, 'FAIL');
+});
+
+test('a parallel build checks the merged result before it publishes the branch', function () {
+  // Each task passes alone; the two together do not.
+  var w = newWorld('var fs=require("fs");process.exit(fs.existsSync("header.txt")&&fs.existsSync("footer.txt")?1:0);');
+  assert.notStrictEqual(parallel(w).status, 0);
+  var record = stored(w);
+  assert.strictEqual(record.status, 'failed');
+  assert.strictEqual(record.error.code, 'QUALITY_FAILED');
+  assert.deepStrictEqual(record.executionResult.quality.map(function (q) { return q.name.split(':')[0] + ' ' + q.status; }),
+    ['taskCheck PASS', 'taskCheck PASS', 'projectCheck FAIL']);
+  assert.notStrictEqual(git(w.project, ['rev-parse', '--verify', '--quiet', 'refs/heads/agent/req-q']).status, 0, 'no request branch');
+}, true);
 
 var failures = 0;
 var skippedCount = 0;

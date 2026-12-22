@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 53% (8 of 15 implementation milestones: PHASE 01A to 01F, 02, 03; PHASE 04 skipped by the user; a first slice of PHASE 08 is done and not counted)
+Overall V2: 60% (9 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05; PHASE 04 skipped by the user; a first slice of PHASE 08 is done and not counted)
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -175,9 +175,17 @@ Notes:
 - Not done from the plan's PHASE 08: timeline, cost view, diff view, doctor view. Report: `development/reports/PHASE-08-REPORT.md`.
 - Status: PARTIAL.
 
+### PHASE 05 — Quality gates and profiles (2026-12-22)
+- New `.agent/core/quality/profiles.js`: finds the project type (base, python, nodejs, react, spfx) from its files.
+- Both build paths check the whole result after the last task: `projectCheck` (the chosen check, or `npm test` when the project has a real test script) and, for SPFx only, `compat` on the changed files.
+- A parallel build checks the merged result before the request branch is published. A single build (no task plan) now runs its chosen check; before, it was only recorded as skipped.
+- 5 new cases and 2 changed cases in `.agent/ui/test/quality.test.js` (14 in all).
+- Smaller than the plan: no nine-stage engine, no hook change, no coverage tool (D-062 to D-066). Report: `development/reports/PHASE-05-REPORT.md`.
+- Status: COMPLETED.
+
 ## Next phase (not started)
 
-PHASE 05 — Quality engine and profiles. It needs its own approval.
+PHASE 06 — Context, routing, budget. It needs its own approval.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

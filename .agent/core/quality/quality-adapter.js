@@ -1,6 +1,6 @@
 // The quality check that both build paths run (V2 phase 01D). It runs a fixed test command that
 // the operator chose with the request's taskCheck value, never a command written by a model, and
-// returns a normalized result. This is the baseline only: one check, no lint or build stages.
+// returns a normalized result. Which checks run is decided by the caller and by profiles.js.
 //
 // Statuses: PASS, FAIL, SKIPPED, NOT_APPLICABLE, ERROR.
 //   SKIPPED is not PASS: a check that did not run proves nothing. It does not block either.
@@ -13,14 +13,17 @@ var childProcess = require('child_process');
 
 var STATUSES = ['PASS', 'FAIL', 'SKIPPED', 'NOT_APPLICABLE', 'ERROR'];
 var DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+var COMPAT_SCRIPT = path.join(__dirname, '..', '..', 'hooks', 'pre-commit-check.js');
 
 // npm is a .cmd file on Windows, which cannot be started without a shell. The command line is
 // fixed text here, so the shell receives nothing from a request or a model.
-function commandFor(check) {
+function commandFor(check, files) {
   if (check === 'npm-test') {
     return process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm test']] : ['npm', ['test']];
   }
   if (check === 'node-test') { return [process.execPath, ['--test']]; }
+  // The commit hook's rules, run by hand on the given files. It exits with 2 when a rule is broken.
+  if (check === 'compat') { return [process.execPath, [COMPAT_SCRIPT].concat(files || [])]; }
   return null;
 }
 
@@ -34,14 +37,14 @@ function result(options, status, exitCode, output, logged) {
   return { name: options.name || 'taskCheck', status: status, exitCode: exitCode, logPath: logged ? options.logPath : null, output: output || '' };
 }
 
-// options: { check, cwd, name, logPath, engineering, depsFrom, timeoutMs }
-//   check        the request's taskCheck value: 'npm-test', 'node-test', or empty
+// options: { check, cwd, name, logPath, engineering, depsFrom, timeoutMs, files }
+//   check        'npm-test', 'node-test', 'compat' (with files), or empty
 //   engineering  false for a request that builds no code
 //   depsFrom     a folder whose node_modules the check may use, for a worktree that has none
 function run(options) {
   if (options.engineering === false) { return result(options, 'NOT_APPLICABLE', null); }
   if (!options.check) { return result(options, 'SKIPPED', null); }
-  var command = commandFor(options.check);
+  var command = commandFor(options.check, options.files);
   if (!command) { return result(options, 'ERROR', null, 'unsupported taskCheck "' + options.check + '" (use npm-test or node-test)'); }
 
   var env = process.env;

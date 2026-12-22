@@ -318,6 +318,7 @@ Rules the tools enforce:
 - A request finishes only with a review verdict of OK.
 - The reviewer starts with a `VERDICT:` line and ends with a json result (summary, issues, and one answer for each acceptance criterion of the plan). A result that is broken or contradicts itself is an error, and the request does not finish. The result is saved in `.agent/state/reviews/<id>.json` with the identity of what was reviewed.
 - A plan may end with a section `## Acceptance Criteria`. The criteria are stored when you approve the plan.
+- After the last task the whole result is checked once more (`projectCheck`). Without a `taskCheck`, a project whose `package.json` has a real test script and installed packages is checked with `npm test`. An SPFx project also gets the ES5 / React 15 / IE11 rules on the files the build changed (`compat`). A failure stops the request.
 - Set `taskCheck` (`npm-test` or `node-test`) on a request with a task plan to run the project's tests after each task, in the serial and the parallel build. A failed check gets one repair attempt with a stronger model.
 - A review does not change the project's git index. The files are staged only by `finish`.
 - Permissions in `.claude/settings.json` deny `git push`, `git merge`, `git rebase`, `git reset --hard`, recursive deletes, and reading `.env` or `.pem` files.

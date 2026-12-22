@@ -33,6 +33,7 @@ var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
 var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
 var POLICY = require(path.join(AGENT, '.agent', 'core', 'execution', 'policy.js'));
 var QUALITY = require(path.join(AGENT, '.agent', 'core', 'quality', 'quality-adapter.js'));
+var PROFILES = require(path.join(AGENT, '.agent', 'core', 'quality', 'profiles.js'));
 var REVIEW = require(path.join(AGENT, '.agent', 'core', 'review', 'review-result.js'));
 var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
 var STATE = path.join(server.ROOT, '.agent', 'state');
@@ -110,6 +111,25 @@ function failRequest(request, executionId, message, fields, ctx) {
   var extra = fields || {};
   extra.executionResult = buildResult(request, executionId, 'failed', null, error, ctx);
   return change(function () { return LIFE.fail(request, executionId, error, extra); });
+}
+
+// The checks on the whole result, after the last task (V2 phase 05). cwd is where the result is:
+// the project folder, or the staging worktree of a parallel build. Returns the check that blocks.
+function finalChecks(request, cwd, depsFrom, changedFiles, ctx, skipProjectCheck) {
+  var blocked = null;
+  PROFILES.checks(cwd, request, changedFiles).forEach(function (item) {
+    if (blocked || (skipProjectCheck && item.name === 'projectCheck')) { return; }
+    var check = QUALITY.run({ check: item.check, files: item.files, cwd: cwd, depsFrom: depsFrom, name: item.name,
+      logPath: path.join(STATE, 'runs', request.id + '-' + item.name + '.log') });
+    monitorEvent(request.id, 'request', null, 'quality.' + check.status.toLowerCase(), item.name);
+    ctx.quality.push(QUALITY.row(check));
+    if (QUALITY.blocks(check)) { blocked = check; }
+  });
+  return blocked;
+}
+
+function changedFilesOf(cwd, from, to) {
+  return git(cwd, ['diff', '--name-only', from, to]).out.split(/\r?\n/).filter(Boolean);
 }
 
 // Removes what a parallel build made in git: the task worktrees, the staging worktree, and their
@@ -534,10 +554,18 @@ function build(request, resuming) {
     completed.push(step.id);
     update(request.id, { model: model, completedTasks: completed.slice(), routing: choice.reason });
   }
+  // With a task plan and a chosen check, the last task's check already ran on the whole folder.
+  var blocked = finalChecks(request, folder, null, changedFilesOf(folder, request.baseBranch || base, workTree(folder)), ctx,
+    Boolean(steps && request.taskCheck));
+  if (blocked) {
+    failRequest(request, executionId, blocked.name + ' ' + blocked.status + ' on the finished build. Log: ' + blocked.logPath,
+      { model: model, completedTasks: completed }, ctx);
+    die('Build failed its ' + blocked.name + '. Log: ' + blocked.logPath, 1);
+  }
   monitorEvent(request.id, 'request', model, 'request.built', 'Build finished');
   change(function () {
     var artifact = treeArtifact(request, folder, executionId);
-    return LIFE.built(request, artifact, { model: model, routing: choice.reason, result: 'build finished with ' + model + '. Log: ' + log,
+    return LIFE.built(request, artifact, { model: model, routing: choice.reason, qualityProfile: PROFILES.detect(folder), result: 'build finished with ' + model + '. Log: ' + log,
       executionResult: buildResult(request, executionId, 'built', artifact, null, ctx) });
   });
   say('Built ' + request.id + '. Next: node .agent/tools/worker.js review ' + request.id);
@@ -582,6 +610,7 @@ async function parallelBuild(id) {
   var result = null;
   var failure = null;
   var commit = '';
+  var profile = '';
   try {
     result = await INTEGRATION.run(plan, {
       repository:folder, workspace:workspace, runId:id, maxParallel:POLICY.LIMITS.maxParallel,
@@ -650,6 +679,11 @@ async function parallelBuild(id) {
       }
     });
     commit = git(folder,['rev-parse','--verify',result.stagingBranch]).out;
+    // Each task passed alone; the merged result is checked before the request branch exists.
+    var staging = path.join(workspace, 'staging');
+    profile = PROFILES.detect(staging);
+    var blocked = finalChecks(request, staging, folder, changedFilesOf(staging, baseCommit, commit), ctx, false);
+    if (blocked) throw Error(blocked.name + ' ' + blocked.status + ' on the merged result. Log: ' + blocked.logPath);
     if (!commit || git(folder,['branch',branch,commit]).code !== 0) throw Error('Could not publish request branch');
   } catch(err) { failure = err; }
 
@@ -662,7 +696,7 @@ async function parallelBuild(id) {
   change(function () {
     var artifact = commitArtifact({branch:branch, baseBranch:baseBranch, parallelBaseCommit:baseCommit, parallelCommit:commit}, executionId);
     return LIFE.built(request, artifact,
-      {parallelStaged:true, parallelCommit:commit, parallelBaseCommit:baseCommit, completedTasks:result.completed,
+      {parallelStaged:true, qualityProfile:profile, parallelCommit:commit, parallelBaseCommit:baseCommit, completedTasks:result.completed,
         result:'Parallel build staged on '+branch+'. Review required; not merged.',
         executionResult: buildResult(request, executionId, 'built', artifact, null, ctx)});
   });
