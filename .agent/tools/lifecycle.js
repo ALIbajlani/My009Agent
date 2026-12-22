@@ -117,6 +117,25 @@ function start(request, executionId, fields) {
     plan: { contentHash: approvedHash }, planCurrentHash: planHash(request), patch: fields || {} });
 }
 
+// Continues a paused or interrupted build attempt. The build may have ticked the plan file, so
+// the plan is the approved one, as for every step after the start.
+function resume(request, executionId, fields) {
+  return apply(request.id, 'worker', withPlan(request, { action: 'start_execution', executionId: executionId, patch: fields || {} }));
+}
+
+function pause(request) {
+  return apply(request.id, 'worker', withPlan(request, { action: 'pause', patch: { pauseRequested: false } }));
+}
+
+// `evidence`: { reason: 'worker_dead' | 'lease_expired', detectedAt, detail }.
+function interrupt(request, evidence) {
+  return apply(request.id, 'worker', withPlan(request, { action: 'interrupt', interruptionEvidence: evidence }));
+}
+
+function cancel(request, reason, source) {
+  return apply(request.id, source, { action: 'cancel', patch: { result: reason } });
+}
+
 // `error` follows the error contract (see core/execution/policy.js failure()).
 function fail(request, executionId, error, fields) {
   var extra = fields || {};
@@ -156,5 +175,5 @@ function executionOf(request) {
 module.exports = {
   file: file, create: create, patch: patch, remove: remove, planFile: planFile, planHash: planHash,
   newExecutionId: newExecutionId, executionOf: executionOf, submitPlan: submitPlan, decide: decide,
-  complete: complete, reject: reject, start: start, fail: fail, built: built, reviewed: reviewed, finish: finish
+  complete: complete, reject: reject, start: start, resume: resume, pause: pause, interrupt: interrupt, cancel: cancel, fail: fail, built: built, reviewed: reviewed, finish: finish
 };

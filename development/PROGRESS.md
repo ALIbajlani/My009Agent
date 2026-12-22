@@ -14,7 +14,7 @@ Phase 01D Quality Baseline: 100%
 Phase 01E Plans and Reviews: 100%
 Phase 01F Doctor and Stabilization: 100%
 Phase 02 Database: 100%
-Phase 03 Recovery: 0%
+Phase 03 Recovery: 100%
 Phase 04 Core: 0%
 Phase 05 Quality: 0%
 Phase 06 Intelligence: 0%
@@ -22,8 +22,8 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 47% (7 of 15 implementation milestones: PHASE 01A to 01F, 02)
-Current: PHASE 02 - COMPLETED (requests stored in SQLite, requests.json kept as a mirror), awaiting human approval of PHASE 03
+Overall V2: 53% (8 of 15 implementation milestones: PHASE 01A to 01F, 02, 03)
+Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
 Notes:
@@ -160,9 +160,16 @@ Notes:
 - Two tables instead of the fifteen in the design (D-046). Report: `development/reports/PHASE-02-REPORT.md`.
 - Status: COMPLETED.
 
+### PHASE 03 — Recovery and Resume (2026-12-22)
+- `worker.js`: `recover`, `resume <id>`, `pause <id>`, `cancel <id>`, `status <id>`.
+- A build records its worker; a dead worker's build is marked interrupted and waits for `resume`.
+- `resume` continues after the completed tasks. New `.agent/ui/test/recovery.test.js` (4 cases).
+- Smaller than the plan: no separate checkpoint/recovery/journal modules (D-052). Report: `development/reports/PHASE-03-REPORT.md`.
+- Status: COMPLETED.
+
 ## Next phase (not started)
 
-PHASE 03 — Recovery and Resume. It needs its own approval.
+PHASE 04 — Core Refactoring. It needs its own approval.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

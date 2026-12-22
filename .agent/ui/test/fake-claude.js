@@ -51,6 +51,12 @@ if (/Review the changes/.test(prompt)) {
   finish(process.env.STUB_VERDICT || 'VERDICT: OK');
 }
 
+// FAKE_HANG_ON: a build whose prompt has this text waits FAKE_HANG_MS first, so a test can pause
+// or kill the worker in the middle of a task.
+if (process.env.FAKE_HANG_ON && prompt.indexOf(process.env.FAKE_HANG_ON) !== -1) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_HANG_MS || 3000));
+}
+
 if (process.env.FAKE_FAIL_MODEL && process.env.FAKE_FAIL_MODEL === model) {
   console.error('fake failure for ' + model);
   process.exit(1);

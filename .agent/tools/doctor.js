@@ -97,7 +97,7 @@ function checkState(base, now) {
   var rows = [];
   if (unknown.length) { rows.push(row('state', 'WARN', list.length + ' requests; not understood, kept read-only: ' + unknown.join(', '))); }
   else { rows.push(row('state', 'OK', list.length + ' requests readable' + (warned ? '; ' + warned + ' old records read with notes' : ''))); }
-  if (stuck.length) { rows.push(row('stuck', 'WARN', 'running for more than two hours: ' + stuck.join(', ') + '. Nothing was changed; recovery is PHASE 03.')); }
+  if (stuck.length) { rows.push(row('stuck', 'WARN', 'running for more than two hours: ' + stuck.join(', ') + '. Nothing was changed. Run: node .agent/tools/worker.js recover')); }
   return rows;
 }
 

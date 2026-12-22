@@ -323,15 +323,84 @@ function previewSchedule(id) {
   say(JSON.stringify(result, null, 2));
 }
 
+// ---------- recovery (V2 phase 03) ----------
+
+var HALTED = ['paused', 'interrupted'];
+var LEASE_MS = 2 * POLICY.LIMITS.runTimeoutMs;   // a build without a recorded worker, silent this long, is dead
+
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+}
+
+// Marks builds whose worker is gone as interrupted. It never restarts anything: `resume` does,
+// when the user asks. A record it cannot change is reported and left as it is.
+function recover() {
+  var found = 0;
+  readRequests().forEach(function (r) {
+    if (['queued', 'running', 'validating'].indexOf(r.executionStatus) === -1) { return; }
+    var evidence = null;
+    if (r.worker && r.worker.pid) {
+      if (!alive(r.worker.pid)) { evidence = { reason: 'worker_dead', detail: 'worker process ' + r.worker.pid + ' is not running' }; }
+    } else if (Date.now() - Date.parse(r.updatedAt || r.createdAt || '') > LEASE_MS) {
+      evidence = { reason: 'lease_expired', detail: 'no worker recorded and no change for more than ' + (LEASE_MS / 3600000) + ' hours' };
+    }
+    if (!evidence) { return; }
+    evidence.detectedAt = new Date().toISOString();
+    try {
+      LIFE.interrupt(r, evidence);
+      found++;
+      monitorEvent(r.id, 'request', null, 'request.interrupted', evidence.detail);
+      say('Interrupted: ' + r.id + ' (' + evidence.detail + '). Continue it with: node .agent/tools/worker.js resume ' + r.id);
+    } catch (err) { console.error('Could not mark ' + r.id + ' as interrupted: ' + err.message); }
+  });
+  if (found) { server.syncAll(); }
+  return found;
+}
+
+function requestPause(id) {
+  var request = findRequest(id);
+  if (request.executionStatus !== 'running') { die('Request ' + id + ' is not being built (execution: ' + request.executionStatus + ')', 3); }
+  update(id, { pauseRequested: true });
+  say('Pause requested. The worker stops after the task it is on. Continue with: node .agent/tools/worker.js resume ' + id);
+}
+
+function cancelRequest(id, reason) {
+  var request = findRequest(id);
+  change(function () { return LIFE.cancel(request, reason || 'cancelled by the user', 'cli'); });
+  monitorEvent(id, 'request', null, 'request.cancelled', reason || '');
+  say('Cancelled ' + id + '.' + (request.branch ? ' The branch ' + request.branch + ' is kept; delete it in git if you do not need it.' : ''));
+}
+
+function showStatus(id) {
+  var r = findRequest(id);
+  console.log(JSON.stringify({ id: r.id, status: r.status, workflowStatus: r.workflowStatus, executionStatus: r.executionStatus,
+    reviewStatus: r.reviewStatus, integrationStatus: r.integrationStatus, branch: r.branch || null,
+    completedTasks: r.completedTasks || [], worker: r.worker || null, workerAlive: r.worker && r.worker.pid ? alive(r.worker.pid) : null,
+    interruptionEvidence: r.interruptionEvidence || null, pauseRequested: Boolean(r.pauseRequested), result: r.result || '' }, null, 2));
+}
+
+function resumeRequest(id) {
+  recover();
+  var request = findRequest(id);
+  if (HALTED.indexOf(request.executionStatus) === -1) { die('Request ' + id + ' is not paused or interrupted (execution: ' + request.executionStatus + ')', 3); }
+  if (request.parallelWorkspace) { die('A parallel build cannot be continued from the middle. Run it again: node .agent/tools/worker.js parallel-build ' + id, 3); }
+  build(request, true);
+}
+
 function runOnce() {
-  
+  recover();
+  // A paused or interrupted build waits for `resume`: it is never restarted on its own.
   var request = readRequests().filter(function (r) {
-    return (r.kind === 'project' || r.kind === 'update') && r.status === 'approved';
+    return (r.kind === 'project' || r.kind === 'update') && r.status === 'approved' && HALTED.indexOf(r.executionStatus) === -1;
   })[0];
   if (!request) { say('Nothing approved to build.'); return; }
+  build(request, false);
+}
 
+// `resuming`: continue the same attempt after the tasks that are already completed.
+function build(request, resuming) {
   var folder = request.folder;
-  var executionId = LIFE.newExecutionId();
+  var executionId = resuming && request.activeExecutionId ? request.activeExecutionId : LIFE.newExecutionId();
   if (!folder || !fs.existsSync(folder)) {
     failRequest(request, executionId, 'project folder is missing: ' + folder);
     die('Folder missing for ' + request.id, 1);
@@ -347,7 +416,14 @@ function runOnce() {
     die('Branch switch failed: ' + switched.err, 1);
   }
 
-  request = change(function () { return LIFE.start(request, executionId, { branch: branch, baseBranch: base }); });
+  var lease = { activeExecutionId: executionId, worker: { pid: process.pid, startedAt: new Date().toISOString() }, pauseRequested: false };
+  request = change(function () {
+    if (resuming) { return LIFE.resume(request, executionId, lease); }
+    lease.branch = branch;
+    lease.baseBranch = base;
+    lease.completedTasks = [];
+    return LIFE.start(request, executionId, lease);
+  });
   var ctx = { strategy: 'serial', startedAt: new Date().toISOString(), tasks: [], quality: [] };
   monitorEvent(request.id, 'request', null, 'request.started', branch);
   say('Building ' + request.id + ' on branch ' + branch + ' (base ' + base + ')');
@@ -381,11 +457,21 @@ function runOnce() {
   var choice = null;
   var log = '';
   var run = null;
-  var completed = [];
+  var completed = resuming ? (request.completedTasks || []).slice() : [];
   for (var si = 0; si < allSteps.length; si++) {
     var step = allSteps[si];
     choice = ROUTE.route({ kind: 'build', text: step.text, affectedFiles: step.affectedFiles });
     model = choice.model;
+    if (completed.indexOf(step.id) !== -1) { continue; }
+    // Between tasks: stop when the user asked for a pause, or cancelled the request.
+    var now = findRequest(request.id);
+    if (now.status === 'cancelled') { say('Stopped: ' + request.id + ' was cancelled.'); return; }
+    if (now.pauseRequested) {
+      change(function () { return LIFE.pause(now); });
+      monitorEvent(request.id, 'request', null, 'request.paused', 'Paused before ' + step.id);
+      say('Paused ' + request.id + ' before ' + step.id + '. Continue with: node .agent/tools/worker.js resume ' + request.id);
+      return;
+    }
     var prompt = steps ? [
       'This is an approved subtask of request ' + request.id + '. Not a new request.',
       POLICY.planReference(request),
@@ -490,7 +576,8 @@ async function parallelBuild(id) {
   var INTEGRATION = require('./staged-parallel-integration.js');
   var ASYNC = require('./async-claude-runner.js');
   var executionId = LIFE.newExecutionId();
-  request = change(function () { return LIFE.start(request, executionId, {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace}); });
+  request = change(function () { return LIFE.start(request, executionId, {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace,
+    activeExecutionId:executionId, worker:{pid:process.pid, startedAt:new Date().toISOString()}}); });
   var ctx = { strategy: 'parallel', startedAt: new Date().toISOString(), tasks: [], quality: [] };
   var result = null;
   var failure = null;
@@ -707,9 +794,14 @@ if (require.main === module) {
   }
   else if (command === 'run-once') { runOnce(); }
   else if (command === 'review' && args[1]) { review(args[1]); }
+  else if (command === 'recover') { if (!recover()) { say('No interrupted builds.'); } }
+  else if (command === 'resume' && args[1]) { resumeRequest(args[1]); }
+  else if (command === 'pause' && args[1]) { requestPause(args[1]); }
+  else if (command === 'cancel' && args[1]) { cancelRequest(args[1], args[2]); }
+  else if (command === 'status' && args[1]) { showStatus(args[1]); }
   else if (command === 'finish' && args[1]) { finish(args[1]); }
   else {
-    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | review <id> | finish <id>');
+    console.error('Usage: node .agent/tools/worker.js preview-schedule <id> | plan-tasks <id> | run-once | review <id> | finish <id> | recover | resume <id> | pause <id> | cancel <id> [reason] | status <id>');
     process.exit(1);
   }
 }

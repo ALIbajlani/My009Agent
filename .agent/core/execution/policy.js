@@ -55,7 +55,7 @@ function repairPrompt(prompt, checkOutput) {
 // A failure in the shape of the error contract.
 function failure(message, code) {
   return { code: code || 'WORKSPACE_ERROR', message: String(message || 'build failed').slice(0, 1900), phase: 'build',
-    category: null, recoverable: true, details: {} };
+    category: code === 'QUALITY_FAILED' ? 'TEST' : null, recoverable: true, details: {} };
 }
 
 // The normalized result of one build attempt, the same shape for both strategies. A check that

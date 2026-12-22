@@ -323,6 +323,13 @@ Rules the tools enforce:
 - Permissions in `.claude/settings.json` deny `git push`, `git merge`, `git rebase`, `git reset --hard`, recursive deletes, and reading `.env` or `.pem` files.
 - The worker never pushes or merges. Review the branch in git and merge it yourself.
 
+### When a build stops in the middle
+
+- `node .agent/tools/worker.js status <id>` shows where a request is and whether its worker is alive.
+- `worker.js recover` marks a build whose worker died as interrupted. `run-once` does this first, and never restarts such a build on its own.
+- `worker.js resume <id>` continues a paused or interrupted build after the tasks that are completed.
+- `worker.js pause <id>` stops a running build after the task it is on. `worker.js cancel <id> "<reason>"` cancels a request; its branch is kept.
+
 ### Running without an open session
 
 `.agent/tools/run-worker.bat` builds the first approved request. To run it every five minutes with Windows Task Scheduler, run this once in a terminal, replacing the path:
