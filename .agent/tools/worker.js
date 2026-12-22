@@ -19,7 +19,6 @@ if (require.main === module) { require('../core/storage/runtime.js').ensure(); }
 
 var fs = require('fs');
 var path = require('path');
-var os = require('os');
 var childProcess = require('child_process');
 var crypto = require('crypto');
 
@@ -43,7 +42,15 @@ var REVIEW_LIMIT = POLICY.LIMITS.reviewLimit;
 // carries only the task, which is the part that changes from run to run.
 var BUILD_RULES_FILE = path.join(AGENT, '.agent', 'prompts', 'build-rules.md');
 var REVIEW_RULES_FILE = path.join(AGENT, '.agent', 'prompts', 'review-rules.md');
-var IDENTITY = ['-c', 'user.name=Agent 009', '-c', 'user.email=agent009@local'];
+var GIT = require(path.join(AGENT, '.agent', 'core', 'git', 'git-service.js'));
+var CLAUDE = require(path.join(AGENT, '.agent', 'core', 'providers', 'claude-provider.js'));
+var IDENTITY = GIT.IDENTITY;
+var git = GIT.git;
+var currentBranch = GIT.currentBranch;
+var ensureRepo = GIT.ensureRepo;
+var workTree = GIT.workTree;
+var parseResult = CLAUDE.parseResult;
+var runClaude = CLAUDE.run;
 
 function ensureDir(dir) {
   if (fs.existsSync(dir)) { return; }
@@ -62,24 +69,6 @@ function monitorEvent(id, task, model, phase, detail) {
 }
 function say(message) { console.log(message); }
 function die(message, code) { console.error(message); process.exit(code || 1); }
-
-function git(cwd, args, env) {
-  var result = childProcess.spawnSync('git', args, { cwd: cwd, env: env || process.env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  return { code: result.status === null ? 1 : result.status, out: (result.stdout || '').trim(), err: (result.stderr || '').trim() };
-}
-
-function currentBranch(folder) {
-  return git(folder, ['rev-parse', '--abbrev-ref', 'HEAD']).out;
-}
-
-// Creates a repository when the folder has none, with one commit so branches have a base.
-function ensureRepo(folder) {
-  if (!fs.existsSync(path.join(folder, '.git'))) { git(folder, ['init', '-q']); }
-  if (git(folder, ['rev-parse', '--verify', 'HEAD']).code !== 0) {
-    git(folder, ['add', '-A']);
-    git(folder, IDENTITY.concat(['commit', '-q', '--allow-empty', '-m', 'Initial state']));
-  }
-}
 
 function readRequests() { return server.readRequests(); }
 
@@ -170,21 +159,6 @@ function asyncClaudeOptions(options) {
   return options;
 }
 
-// The git tree of the folder as it is now, new files included. It is computed in a copy of the
-// index, so the project's own index and files are not changed. Empty when git cannot compute it.
-function workTree(folder) {
-  var index = path.join(os.tmpdir(), 'agent009-index-' + process.pid + '-' + Date.now());
-  var env = Object.assign({}, process.env, { GIT_INDEX_FILE: index });
-  try {
-    // Starting from the real index gives the tree that a later "git add -A" there would give.
-    try { fs.copyFileSync(path.resolve(folder, git(folder, ['rev-parse', '--git-path', 'index']).out), index); }
-    catch (err) { git(folder, ['read-tree', 'HEAD'], env); }
-    return git(folder, ['add', '-A'], env).code === 0 ? git(folder, ['write-tree'], env).out : '';
-  } finally {
-    try { fs.unlinkSync(index); } catch (err) { /* the copy was never made */ }
-  }
-}
-
 // What a build produced, as the state machine records it: the tree of the request branch's folder.
 function treeArtifact(request, folder, executionId) {
   var tree = workTree(folder);
@@ -202,51 +176,6 @@ function findRequest(id) {
   var match = readRequests().filter(function (r) { return r.id === id; })[0];
   if (!match) { die('No request with id ' + id, 2); }
   return match;
-}
-
-// Reads claude's JSON result: the answer text and the real token use of the run.
-function parseResult(stdout) {
-  try {
-    var data = JSON.parse(stdout);
-    var u = data.usage || {};
-    return {
-      text: String(data.result || ''),
-      isError: data.is_error === true,
-      usage: {
-        input: u.input_tokens || 0,
-        output: u.output_tokens || 0,
-        cacheRead: u.cache_read_input_tokens || 0,
-        cacheWrite: u.cache_creation_input_tokens || 0,
-        costUsd: data.total_cost_usd || 0
-      }
-    };
-  } catch (err) {
-    return { text: stdout, isError: false, usage: null };
-  }
-}
-
-// Runs claude in print mode. The fixed rules file goes in as an appended system prompt; the task
-// goes in on stdin. The raw output goes to a log file.
-function runClaude(prompt, cwd, logFile, model, rulesFile, readonly) {
-  var bin = process.env.CLAUDE_BIN || 'claude';
-  var args = ['-p', '--permission-mode', readonly ? 'plan' : 'acceptEdits', '--model', model, '--output-format', 'json',
-    '--append-system-prompt-file', '"' + rulesFile + '"'];
-  if (readonly) { args.push('--tools', '""'); }
-  var result = childProcess.spawnSync(bin, args, {
-    cwd: cwd,
-    input: prompt,
-    shell: true,
-    encoding: 'utf8',
-    timeout: 60 * 60 * 1000,
-    maxBuffer: 64 * 1024 * 1024
-  });
-  var output = (result.stdout || '') + (result.stderr || '') + (result.error ? '\n' + result.error.message : '');
-  ensureDir(path.dirname(logFile));
-  fs.writeFileSync(logFile, output, 'utf8');
-  var parsed = parseResult(result.stdout || '');
-  var code = result.status === null ? 1 : result.status;
-  if (code === 0 && parsed.isError) { code = 1; }
-  return { code: code, stdout: parsed.text, usage: parsed.usage };
 }
 
 // Appends one run's token use to the request, so the panel can show the real cost and cache share.
@@ -819,7 +748,7 @@ function finish(id) {
 
 // ---------- entry ----------
 
-module.exports = { workTree: workTree, buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE,BUILD_RULES_FILE: BUILD_RULES_FILE, REVIEW_RULES_FILE: REVIEW_RULES_FILE };
+module.exports = { buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE,BUILD_RULES_FILE: BUILD_RULES_FILE, REVIEW_RULES_FILE: REVIEW_RULES_FILE };
 
 if (require.main === module) {
   var args = process.argv.slice(2);

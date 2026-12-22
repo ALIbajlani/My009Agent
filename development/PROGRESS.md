@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 93% (14 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07, 08, 09, 10; PHASE 04 skipped by the user)
+Overall V2: 100% of the milestones, several with a reduced scope (PHASE 01A to 01F, 02, 03, 04, 05, 06, 07, 08, 09, 10). Each report lists what was left out.
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -219,9 +219,16 @@ Notes:
 - Not built: upgrade manager with rollback, benchmark suite (D-080 to D-082). Report: `development/reports/PHASE-10-REPORT.md`.
 - Status: COMPLETED (reduced scope). The git tag is for the user to create.
 
+### PHASE 04 — Core refactoring (2026-12-22, done last at the user's request)
+- New `.agent/core/git/git-service.js` (`git`, `currentBranch`, `ensureRepo`, `workTree`) and `.agent/core/providers/claude-provider.js` (`run`, `parseResult`), moved out of `worker.js` without change.
+- The control panel no longer loads `worker.js` to compute a build's changes. `worker.js` is 795 lines (was 866).
+- No behaviour changed and no test changed.
+- Not built: execution engine, strategies, workspace manager, event bus and store, server split; the worker still loads `server.js` (D-083, D-084). Report: `development/reports/PHASE-04-REPORT.md`.
+- Status: COMPLETED (reduced scope).
+
 ## What is left
 
-PHASE 04 (core refactoring) was skipped by the user's choice. Nothing else is planned.
+Nothing is planned. What each phase left out is in its report.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

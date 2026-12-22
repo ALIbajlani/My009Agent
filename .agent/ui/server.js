@@ -443,13 +443,13 @@ function readDiff(id) {
     if (out.status !== 0) { throw httpError(409, 'تعذّرت قراءة التغييرات: ' + String(out.stderr || '').trim().slice(0, 300)); }
     return out.stdout;
   }
-  // A serial build leaves its work in the folder, some of it not yet in git. The worker's tree of
+  // A serial build leaves its work in the folder, some of it not yet in git. The tree of
   // the folder holds those files too, and it is what the review reads.
   // Two requests may share one project folder: the folder shows only the branch it is on.
   if (!match.parallelStaged && git(['rev-parse', '--abbrev-ref', 'HEAD']).trim() !== match.branch) {
     throw httpError(409, 'مجلد المشروع الآن على فرع آخر غير ' + match.branch + '، فلا يمكن عرض تغييرات هذا الطلب منه');
   }
-  var tree = match.parallelStaged ? names[1] : require(path.join(__dirname, '..', 'tools', 'worker.js')).workTree(match.folder);
+  var tree = match.parallelStaged ? names[1] : require(path.join(__dirname, '..', 'core', 'git', 'git-service.js')).workTree(match.folder);
   if (!/^[0-9a-f]{40,64}$/.test(tree)) { throw httpError(409, 'تعذّرت قراءة ملفات المشروع'); }
   var text = git(['diff', names[0], tree, '--']);
   return { id: id, title: 'Changes of ' + match.branch + ' against ' + (match.parallelStaged ? names[0].slice(0, 10) : names[0]),
