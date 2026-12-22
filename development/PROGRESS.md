@@ -11,7 +11,7 @@ Phase 01A Architecture Contracts: 100%
 Phase 01B State Machine: 100%
 Phase 01C Execution Parity: 100%
 Phase 01D Quality Baseline: 100%
-Phase 01E Plans and Reviews: 0%
+Phase 01E Plans and Reviews: 100%
 Phase 01F Doctor and Stabilization: 0%
 Phase 02 Database: 0%
 Phase 03 Recovery: 0%
@@ -22,8 +22,8 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 27% (4 of 15 implementation milestones: PHASE 01A, 01B, 01C, 01D)
-Current: PHASE 01D - COMPLETED (one quality check for the serial and the parallel build, with normalized results), awaiting human approval of PHASE 01E
+Overall V2: 33% (5 of 15 implementation milestones: PHASE 01A, 01B, 01C, 01D, 01E)
+Current: PHASE 01E - COMPLETED (acceptance criteria, structured review result, review that does not change the git index), awaiting human approval of PHASE 01F
 ```
 
 Notes:
@@ -128,8 +128,21 @@ Notes:
 - A build stopped by a check has the code `QUALITY_FAILED`. `npm-test` now starts on Windows.
 - New `.agent/ui/test/quality.test.js` (9 cases). All suites pass on Node v20.18.0.
 - Report: `development/reports/PHASE-01D-REPORT.md`.
-- Status: COMPLETED. PHASE 01E not started.
+- Status: COMPLETED.
+
+### PHASE 01E — Plans and Reviews (2026-12-22)
+- Owner approval: the instruction to continue, session of 2026-12-22.
+- New `.agent/core/planning/acceptance-criteria.js` and `.agent/core/review/review-result.js`.
+- Approval stores the plan's acceptance criteria; the reviewer answers each one.
+- Structured review result (json) with the old `VERDICT:` format still accepted; an untrusted review is an error and blocks finish.
+- The review result is saved with the identity of what was reviewed (`.agent/state/reviews/<id>.json`).
+- The build and the review compute the tree in a temporary git index; the project's index is not changed.
+- Plan versions and the plan gate were already in the state machine (01B).
+- New `.agent/ui/test/review.test.js` (10 cases). All suites pass on Node v20.18.0.
+- Not done, needs the owner's approval: the prompt changes to `review-rules.md` and `project-builder.md` (see the report, section 6).
+- Report: `development/reports/PHASE-01E-REPORT.md`.
+- Status: COMPLETED. PHASE 01F not started.
 
 ## Next phase (not started)
 
-PHASE 01E — Plans and Reviews (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01E`.
+PHASE 01F — Doctor and Stabilization (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01F`.

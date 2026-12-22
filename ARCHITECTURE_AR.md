@@ -106,8 +106,8 @@ pending ──(الوكيل يكتب PLAN.md)──► awaiting_approval
 ### 5.1 لا يُحفظ إلا ما رُوجع — `.agent/tools/worker.js`
 
 ```js
-// عند المراجعة
-var reviewedTree = request.parallelStaged ? '' : git(folder, ['write-tree']).out;
+// عند المراجعة: الشجرة تُحسب في نسخة مؤقتة من الفهرس، فلا يتغيّر فهرس المشروع
+var reviewedTree = request.parallelStaged ? '' : workTree(folder);
 
 // عند الإنهاء
 git(folder, ['add', '-A']);
@@ -116,13 +116,15 @@ if (!request.reviewedTree || git(folder, ['write-tree']).out !== request.reviewe
 }
 ```
 
-### 5.2 حكم المراجعة من السطر الأول — `worker.js`
+### 5.2 حكم المراجعة — `.agent/core/review/review-result.js`
 
 ```js
-function verdictOf(text) {
-  var line = (text.match(/^\s*VERDICT:\s*(OK|BLOCKER)\b/) || [])[1];
-  return line || 'NONE';
+var firstLine = (body.match(/^\s*VERDICT:\s*(OK|BLOCKER)\b/) || [])[1];
+var json = jsonPart(body, Boolean(firstLine));
+if (json === null) {
+  return firstLine ? { verdict: firstLine, format: 'legacy_first_line' } : none('...');
 }
+// كتلة json: يجب أن تكون صالحة، وأن توافق السطر الأول، وألا تناقض نفسها. غير ذلك: NONE
 ```
 
 ### 5.3 اختيار النموذج — `.agent/tools/route.js`
@@ -246,6 +248,15 @@ events.jsonl + requests.json
 - نتيجة كل مهمة تُحفظ في `executionResult.quality`، وسجلّ الفحص في `.agent/state/runs/<id>-<task>-check.log`.
 - البناء الذي أوقفه الفحص يحمل رمز الخطأ `QUALITY_FAILED`.
 
+## 7.5 الخطط والمراجعات (V2، المرحلة 01E)
+
+- **معايير القبول:** قائمة تحت عنوان `## Acceptance Criteria` في ملف الخطة. تُحفظ مع الطلب عند الموافقة (`acceptanceCriteria`) وتُرسل للمراجع ليجيب عن كل معيار. فحصها آلياً مقابل الكود مؤجّل للمرحلة 05.
+- **نتيجة مراجعة منظَّمة:** المراجع يبدأ بسطر `VERDICT:` ثم الملاحظات ثم كتلة `json` فيها الحكم والملخص والمشاكل والمعايير. الصيغة القديمة (السطر الأول فقط) ما زالت مقبولة.
+- **المراجعة غير الموثوقة لا تمرّ أبداً:** JSON تالف، أو كتلة تخالف السطر الأول، أو حكم `OK` مع مشكلة حاجبة أو معيار غير محقَّق، كلها تعطي `NONE` وحالة مراجعة `error`، والإنهاء يُرفض.
+- **سجلّ المراجعة:** نص المراجعة في `.agent/state/reviews/<id>.md`، ونتيجتها مع هوية ما رُوجع (شجرة أو كوميت) في `.agent/state/reviews/<id>.json`.
+- **المراجعة لا تغيّر مشروعك:** شجرة الملفات تُحسب في نسخة مؤقتة من فهرس git، فيبقى الفهرس الحقيقي كما هو، والملفات الجديدة تظهر في المراجعة.
+- **إصدارات الخطة وبوابتها** موجودة في آلة الحالة منذ 01B: كل تقديم إصدار جديد، والخطة المرفوضة أو التي تغيّرت بعد الموافقة لا تُبنى.
+
 ## 8. التشغيل
 
 | المطلوب | الأمر |
@@ -265,7 +276,7 @@ events.jsonl + requests.json
 
 | المجموعة | التشغيل | النتيجة |
 |---|---|---|
-| الوكيل | `node .agent/ui/test/<ملف>.test.js` و`tests/` | 25 ملفاً ناجحاً، مع `tests/contracts` و`tests/state-machine` |
+| الوكيل | `node .agent/ui/test/<ملف>.test.js` و`tests/` | 26 ملفاً ناجحاً، مع `tests/contracts` و`tests/state-machine` |
 | الرفيق | `node companion/test/run-all.js` | 69 ناجحاً |
 
 على Node 8 تفشل اختبارات المتوازي و`runner-hardening`.

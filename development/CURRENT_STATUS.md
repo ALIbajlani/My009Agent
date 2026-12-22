@@ -1,6 +1,7 @@
 > **Update 2026-12-22:** PHASE 01B is complete. The state machine is wired into `server.js`, `requests.js`,
 > and `worker.js` through `.agent/tools/lifecycle.js`. See `reports/PHASE-01B-REPORT.md`. PHASE 01C (shared
-> build policies) and PHASE 01D (one quality check for both build paths) are complete too; see their reports. The text below
+> build policies), PHASE 01D (one quality check for both build paths), and PHASE 01E (acceptance criteria and
+> structured reviews) are complete too; see their reports. The text below
 > describes the end of PHASE 01A and is kept for the record.
 
 # CURRENT_STATUS — end of PHASE 01A

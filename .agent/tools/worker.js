@@ -16,6 +16,7 @@
 
 var fs = require('fs');
 var path = require('path');
+var os = require('os');
 var childProcess = require('child_process');
 var crypto = require('crypto');
 
@@ -29,6 +30,7 @@ var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
 var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
 var POLICY = require(path.join(AGENT, '.agent', 'core', 'execution', 'policy.js'));
 var QUALITY = require(path.join(AGENT, '.agent', 'core', 'quality', 'quality-adapter.js'));
+var REVIEW = require(path.join(AGENT, '.agent', 'core', 'review', 'review-result.js'));
 var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
 var STATE = path.join(server.ROOT, '.agent', 'state');
 var REVIEW_LIMIT = POLICY.LIMITS.reviewLimit;
@@ -56,8 +58,8 @@ function monitorEvent(id, task, model, phase, detail) {
 function say(message) { console.log(message); }
 function die(message, code) { console.error(message); process.exit(code || 1); }
 
-function git(cwd, args) {
-  var result = childProcess.spawnSync('git', args, { cwd: cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+function git(cwd, args, env) {
+  var result = childProcess.spawnSync('git', args, { cwd: cwd, env: env || process.env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   return { code: result.status === null ? 1 : result.status, out: (result.stdout || '').trim(), err: (result.stderr || '').trim() };
 }
 
@@ -142,10 +144,24 @@ function asyncClaudeOptions(options) {
   return options;
 }
 
-// What a build produced, as the state machine records it: the staged tree of the request branch.
+// The git tree of the folder as it is now, new files included. It is computed in a copy of the
+// index, so the project's own index and files are not changed. Empty when git cannot compute it.
+function workTree(folder) {
+  var index = path.join(os.tmpdir(), 'agent009-index-' + process.pid + '-' + Date.now());
+  var env = Object.assign({}, process.env, { GIT_INDEX_FILE: index });
+  try {
+    // Starting from the real index gives the tree that a later "git add -A" there would give.
+    try { fs.copyFileSync(path.resolve(folder, git(folder, ['rev-parse', '--git-path', 'index']).out), index); }
+    catch (err) { git(folder, ['read-tree', 'HEAD'], env); }
+    return git(folder, ['add', '-A'], env).code === 0 ? git(folder, ['write-tree'], env).out : '';
+  } finally {
+    try { fs.unlinkSync(index); } catch (err) { /* the copy was never made */ }
+  }
+}
+
+// What a build produced, as the state machine records it: the tree of the request branch's folder.
 function treeArtifact(request, folder, executionId) {
-  git(folder, ['add', '-A']);
-  var tree = git(folder, ['write-tree']).out;
+  var tree = workTree(folder);
   var base = request.baseBranch || currentBranch(folder);
   return { executionId: executionId, strategy: 'serial', branch: request.branch || currentBranch(folder), baseBranch: base,
     baseCommit: git(folder, ['rev-parse', base]).out, identity: { kind: 'tree', sha: tree }, treeSha: tree };
@@ -256,12 +272,6 @@ function distill(id, reviewText, diff) {
 }
 
 function reviewFile(id) { return path.join(STATE, 'reviews', id + '.md'); }
-
-function verdictOf(text) {
-  // Only the first line counts: a verdict quoted later in the findings must not decide.
-  var line = (text.match(/^\s*VERDICT:\s*(OK|BLOCKER)\b/) || [])[1];
-  return line || 'NONE';
-}
 
 // Draft generation is deliberately restricted to requests awaiting user approval.
 // A draft is not approval, and this command never starts the build worker.
@@ -577,9 +587,10 @@ function review(id) {
   var folder = request.folder;
   if (request.parallelStaged) {
     if (git(folder,['rev-parse',request.branch]).out !== request.parallelCommit) die('Parallel branch changed since build',3);
-  } else { git(folder, ['add', '-A']); }
+  }
   // What is reviewed, so finish() can refuse to commit anything else.
-  var reviewedTree = request.parallelStaged ? '' : git(folder, ['write-tree']).out;
+  var reviewedTree = request.parallelStaged ? '' : workTree(folder);
+  if (!request.parallelStaged && !reviewedTree) { die('Review refused: git could not read the files of the project', 3); }
   var diff = request.parallelStaged
     ? (function () {
     if (!/^[0-9a-f]{40,64}$/.test(String(request.parallelBaseCommit || '')) ||
@@ -595,12 +606,12 @@ function review(id) {
     }
     return result.out;
   })()
-    : git(folder, ['diff', '--cached', request.baseBranch || 'HEAD']).out;
+    : git(folder, ['diff', request.baseBranch || 'HEAD', reviewedTree]).out;
   if (diff.length > REVIEW_LIMIT) { die('Review refused: diff exceeds REVIEW_LIMIT; split the changes into smaller tasks.', 3); }
 
-  // The review rules live in REVIEW_RULES_FILE; the message is the plan to check against and the diff.
-  var planFile = request.kind === 'update' ? 'UPDATES/' + id + '.md' : 'PLAN.md';
-  var prompt = 'Plan file: ' + planFile + '\n\n## Diff\n' + diff;
+  // The review rules live in REVIEW_RULES_FILE; the message is the plan to check against, the form
+  // of the result with the approved acceptance criteria, and the diff.
+  var prompt = 'Plan file: ' + POLICY.planFileOf(request) + '\n' + REVIEW.instructions(request.acceptanceCriteria) + '\n\n## Diff\n' + diff;
 
   var reviewModel = ROUTE.route({ kind: 'review' }).model;
   monitorEvent(id, 'review', reviewModel, 'review.started', 'Review started');
@@ -609,13 +620,16 @@ function review(id) {
   if (run.code !== 0) { die('Review did not run (exit ' + run.code + ')', 1); }
   ensureDir(path.dirname(reviewFile(id)));
   fs.writeFileSync(reviewFile(id), run.stdout, 'utf8');
-  var verdict = verdictOf(run.stdout);
-  monitorEvent(id, 'review', reviewModel, 'review.completed', verdict);
   var executionId = LIFE.executionOf(request);
   var artifact = request.parallelStaged ? commitArtifact(request, executionId) : treeArtifact(request, folder, executionId);
   // The artifact is the tree the reviewer was shown, not one changed while the review ran.
   if (!request.parallelStaged) { artifact.identity.sha = artifact.treeSha = reviewedTree; }
-  change(function () { return LIFE.reviewed(request, artifact, verdict, { reviewedTree: reviewedTree, result: 'review verdict: ' + verdict }); });
+  var parsed = REVIEW.parse(run.stdout, artifact.identity);
+  var verdict = parsed.verdict;
+  monitorEvent(id, 'review', reviewModel, 'review.completed', verdict);
+  // The saved result names what was reviewed, next to the text of the review.
+  fs.writeFileSync(reviewFile(id).replace(/\.md$/, '.json'), JSON.stringify(REVIEW.record(request, executionId, artifact.identity, parsed), null, 2), 'utf8');
+  change(function () { return LIFE.reviewed(request, artifact, parsed, { reviewedTree: reviewedTree, result: 'review verdict: ' + verdict + (parsed.error ? ' (' + parsed.error + ')' : '') }); });
   if (verdict === 'BLOCKER') { distill(id, run.stdout, diff); }
   say('Review of ' + id + ': ' + verdict);
 }

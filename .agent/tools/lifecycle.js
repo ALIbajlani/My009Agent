@@ -8,6 +8,7 @@ var fs = require('fs');
 var path = require('path');
 var crypto = require('crypto');
 var SM = require('../core/state-machine');
+var CRITERIA = require('../core/planning/acceptance-criteria.js');
 
 function root() {
   return process.env.AGENT_ROOT ? path.resolve(process.env.AGENT_ROOT) : path.resolve(__dirname, '..', '..');
@@ -93,7 +94,10 @@ function decide(request, decision, source) {
   if (request.plan && request.plan.contentHash && request.plan.contentHash !== hash) {
     apply(request.id, source, { action: 'submit_plan', plan: { contentHash: hash } });
   }
-  return apply(request.id, source, { action: 'approve', decidedAt: now, plan: { contentHash: hash } });
+  // The criteria are kept as they were approved: the build may tick or edit the plan file later.
+  var target = planFile(request);
+  var criteria = request.folder && fs.existsSync(target) ? CRITERIA.parse(fs.readFileSync(target, 'utf8')) : [];
+  return apply(request.id, source, { action: 'approve', decidedAt: now, plan: { contentHash: hash }, patch: { acceptanceCriteria: criteria } });
 }
 
 // Closes a request that needs no build (a skill, a hook, a mode, an answer).
@@ -125,11 +129,12 @@ function built(request, artifact, fields) {
 }
 
 // `artifact` is what was reviewed. It replaces the build's artifact, because fixes made after a
-// blocking review change the tree.
-function reviewed(request, artifact, verdict, fields) {
-  var review = { verdict: verdict, format: 'legacy_first_line' };
-  if (verdict === 'NONE') {
-    review.error = 'the review output had no VERDICT line';
+// blocking review change the tree. `parsed` comes from core/review/review-result.js parse().
+function reviewed(request, artifact, parsed, fields) {
+  var review = { verdict: parsed.verdict, format: parsed.format };
+  ['summary', 'issues', 'requirements'].forEach(function (key) { if (parsed[key] !== undefined) { review[key] = parsed[key]; } });
+  if (parsed.verdict === 'NONE') {
+    review.error = parsed.error;
   } else {
     review.reviewedIdentity = artifact.identity;
     if (artifact.identity.kind === 'tree') { review.reviewedTree = artifact.identity.sha; } else { review.parallelCommit = artifact.identity.sha; }
