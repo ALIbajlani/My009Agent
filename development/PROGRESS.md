@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 80% (12 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07, 08; PHASE 04 skipped by the user)
+Overall V2: 87% (13 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07, 08, 09; PHASE 04 skipped by the user)
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -206,9 +206,15 @@ Notes:
 - Not built: live push (SSE), task graph, run history comparison, doctor view (D-075 to D-077). Report: `development/reports/PHASE-08-REPORT.md`.
 - Status: COMPLETED (reduced scope).
 
+### PHASE 09 — Companion (2026-12-22)
+- `companion/src/main/agent-events.js`: a build that is paused, stopped on its budget, or lost its worker becomes "needs you" with the reason; a cancelled request becomes a cancellation. Before, a paused build looked like "waiting for the worker".
+- 1 new case and 1 new assertion in `companion/test/agent-events.test.js` (70 companion tests).
+- Not built: new animation states, overlay, restore after restart, FPS tuning, resource logging (D-078, D-079). Report: `development/reports/PHASE-09-REPORT.md`.
+- Status: COMPLETED (reduced scope).
+
 ## Next phase (not started)
 
-PHASE 09 — Companion. It needs its own approval.
+PHASE 10 — Release. It needs its own approval.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

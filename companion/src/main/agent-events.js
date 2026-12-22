@@ -45,16 +45,30 @@ class EventFileReader {
   }
 }
 
+// A build that stopped and waits for the user: paused (by the user or by its budget), or its
+// worker died. The request's status alone does not show this.
+const ENDED = ['done', 'failed', 'cancelled', 'rejected'];
+function haltOf(r) {
+  if (ENDED.indexOf(r.status) !== -1) { return ''; }
+  return r.executionStatus === 'paused' || r.executionStatus === 'interrupted' ? r.executionStatus : '';
+}
+
 // Turns request status changes between two snapshots into lifecycle events.
 function diffRequests(prev, next, now) {
   const before = new Map((prev || []).map(r => [r.id, r]));
   const events = [];
   (next || []).forEach(r => {
     const old = before.get(r.id);
-    if (old && old.status === r.status && old.verdict === r.verdict) { return; }
+    const halt = haltOf(r);
+    if (old && old.status === r.status && old.verdict === r.verdict && haltOf(old) === halt) { return; }
     const taskId = 'req:' + r.id;
     const label = r.name || r.kind || r.id;
     const add = extra => events.push(Object.assign({ taskId, timestamp: now, source: 'requests' }, extra));
+    if (halt) {
+      add({ type: 'agent.needs_input', message: halt === 'interrupted' ? 'انقطع بناء ' + label + '. استكمله من لوحة التحكم'
+        : r.budgetStop ? 'توقف بناء ' + label + ': بلغ الميزانية' : 'بناء ' + label + ' متوقف مؤقتاً' });
+      return;
+    }
     switch (r.status) {
       case 'running':
         add({ type: 'task.started', message: 'بناء ' + label });
@@ -81,6 +95,9 @@ function diffRequests(prev, next, now) {
         break;
       case 'rejected':
         add({ type: 'task.cancelled', message: 'رُفضت الخطة' });
+        break;
+      case 'cancelled':
+        add({ type: 'task.cancelled', message: 'أُلغي ' + label });
         break;
       default:
         break; // pending: the chat session reports its own work

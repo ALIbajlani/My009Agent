@@ -93,5 +93,23 @@ module.exports = [
   ['a failed or rejected request is not a success', () => {
     assert.deepStrictEqual(diffRequests([{ id: 'q', status: 'running' }], [{ id: 'q', status: 'failed' }], 1).map(e => e.type), ['task.failed']);
     assert.deepStrictEqual(diffRequests([{ id: 'q', status: 'awaiting_approval' }], [{ id: 'q', status: 'rejected' }], 1).map(e => e.type), ['task.cancelled']);
+    assert.deepStrictEqual(diffRequests([{ id: 'q', status: 'approved' }], [{ id: 'q', status: 'cancelled' }], 1).map(e => e.type), ['task.cancelled']);
+  }],
+  ['a build that paused, hit its budget, or lost its worker asks for the user, and is not shown as working', () => {
+    const running = { id: 'q', name: 'shop', status: 'running', executionStatus: 'running' };
+    const types = next => diffRequests([running], [Object.assign({}, running, next)], 1);
+    const paused = types({ executionStatus: 'paused' });
+    assert.deepStrictEqual(paused.map(e => e.type), ['agent.needs_input']);
+    assert.ok(types({ executionStatus: 'paused', budgetStop: 'model calls: 5 of 5' })[0].message.indexOf('الميزانية') !== -1);
+    assert.deepStrictEqual(types({ status: 'approved', executionStatus: 'interrupted' }).map(e => e.type), ['agent.needs_input']);
+    // The same halted state seen again is not a new event; a resumed build is working again.
+    const halted = Object.assign({}, running, { status: 'approved', executionStatus: 'paused' });
+    assert.deepStrictEqual(diffRequests([halted], [halted], 2), []);
+    assert.deepStrictEqual(diffRequests([halted], [running], 3).map(e => e.type), ['task.started', 'agent.status']);
+    // Other changes of the execution status alone say nothing new.
+    const reviewed = { id: 'q', status: 'reviewed', verdict: 'OK', executionStatus: 'built' };
+    assert.deepStrictEqual(diffRequests([reviewed], [Object.assign({}, reviewed, { executionStatus: 'succeeded' })], 4), []);
+    // A cancelled request that was paused is cancelled, not waiting.
+    assert.deepStrictEqual(diffRequests([halted], [Object.assign({}, halted, { status: 'cancelled' })], 5).map(e => e.type), ['task.cancelled']);
   }]
 ];
