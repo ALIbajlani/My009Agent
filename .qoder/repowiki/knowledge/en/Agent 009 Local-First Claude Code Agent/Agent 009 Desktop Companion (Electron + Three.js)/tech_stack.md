@@ -1,1 +1,0 @@
-Electron 45 (main + preload + renderer), Three.js 0.186 for the transparent WebGL canvas, GLB/GLTF character models under `assets/characters/`, and native Electron APIs (Tray, Menu, Notification, BrowserWindow).

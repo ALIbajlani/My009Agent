@@ -1,1 +1,0 @@
-Desktop companion window that renders a small animated 3D character reflecting the agent's current task state, with tray controls and click-through interaction.

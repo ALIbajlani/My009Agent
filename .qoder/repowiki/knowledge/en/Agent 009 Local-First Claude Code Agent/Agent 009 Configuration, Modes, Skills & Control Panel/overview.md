@@ -1,1 +1,0 @@
-Configuration and tooling for the Agent 009 Claude Code companion: modes, skills, hooks, prompts, memory, state files, model routing, and a local HTTP control panel.

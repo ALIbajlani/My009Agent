@@ -1,1 +1,0 @@
-Plain Node.js (ES5-compatible `var`/`require` style) using only built-in modules (`fs`, `path`, `http`, `child_process`, `crypto`, `os`); no npm dependencies. The control panel is a hand-written `http.createServer` server; persistence uses JSON files and JSONL line files; signing uses `crypto.createHmac('sha256', key)` over decision fields.

@@ -4,7 +4,7 @@ This workspace hosts the local-first agent system in `.agent/`. Follow these rul
 
 ## Identity
 
-- Agent name: **009** (from `AgentName.txt`).
+- Agent name: **009** (the `name` field of `.agent/state/agent.json`, set in the control panel).
 
 ## Modes
 

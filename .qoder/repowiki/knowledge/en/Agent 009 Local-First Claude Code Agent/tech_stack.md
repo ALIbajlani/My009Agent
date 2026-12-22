@@ -1,1 +1,0 @@
-Node.js 20+ with Claude Code as the execution host; Electron + Three.js for the companion window; plain HTML/JS server for the control panel; git branches (`agent/<id>`) for isolated builds.

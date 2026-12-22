@@ -1,3 +1,0 @@
-- Claude Code hooks are declared centrally in `CLAUDE.md` and registered by the control panel rather than edited manually.
-- Agent identity comes from `AgentName.txt` instead of being hard-coded in code or docs.
-- Modes, skills, hooks, and settings are mutated only through pending requests handled by the control panel, not by direct file edits during a task.

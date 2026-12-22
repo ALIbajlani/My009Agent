@@ -39,6 +39,8 @@ Cleanup
 - Unused requires, functions, exports, constants, style rules, and byte-order marks, each confirmed by a search.
 - Usage texts and header comments that named old behaviour.
 - `AGENT_GUIDE.md`, `README.md`, `ARCHITECTURE_AR.md`: modes, skills, hooks, tabs, Node versions, permissions.
+- At the owner's request afterwards: `.qoder/repowiki/` (87 generated files that described the agent
+  before V2) was deleted, and `CLAUDE.md` now names `agent.json` as the source of the agent's name.
 
 ## Not fixed, on purpose
 
@@ -48,8 +50,6 @@ Cleanup
 - A resume from the panel that the worker refuses shows no message (the panel starts the worker detached).
 - Duplicated small helpers (`ensureDir`, `has`, the root resolver) in several files: left, because merging
   them changes many files for no change in behaviour.
-- `.qoder/repowiki/` (87 generated files) describes the agent before V2. It is the owner's to delete or regenerate.
-- `CLAUDE.md` still names `AgentName.txt` as the source of the agent's name; the code reads `agent.json`.
 - The commit check reads a command's whole text, so a command that only mentions a commit in a text it
   writes is checked too.
 

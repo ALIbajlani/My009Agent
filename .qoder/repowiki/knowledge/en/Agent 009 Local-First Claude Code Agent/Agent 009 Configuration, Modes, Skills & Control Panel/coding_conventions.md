@@ -1,6 +1,0 @@
-- Scripts use ES5 syntax (`var`, `require`, `function` expressions) so they can run under any system Node version used by Claude Code.
-- Each tool/hook is both a module (`module.exports = {...}`) and a CLI entry point guarded by `if (require.main === module)` / `if (process.argv.length > 2)`.
-- File writes go through a temp file plus `fs.renameSync` (atomic replace) so a crash never leaves half-written state.
-- Input validation throws an error with a numeric `status` property (400/404/409/413/500) that the UI converts into `{error: message}` responses.
-- Hooks communicate with Claude Code by reading a single JSON object from `stdin` and exiting 0; they never block the agent.
-- State files live under `.agent/state/` and are mutated only by the control panel or explicitly named tools; hooks append to `events.jsonl` without rewriting it.

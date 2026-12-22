@@ -1,1 +1,0 @@
-Top-level workspace that wires a Node.js control panel, Claude Code hooks/modes/skills/memory, and an Electron desktop companion into a local-first agent system on top of Claude Code.
