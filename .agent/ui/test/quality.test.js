@@ -198,6 +198,13 @@ function setRequest(w, fn) {
   fs.writeFileSync(w.file, JSON.stringify(list, null, 2), 'utf8');
 }
 
+function autoCheck(w) { fs.writeFileSync(path.join(w.root, '.agent', 'state', 'quality.json'), '{"autoProjectCheck":true}', 'utf8'); }
+
+test('the check runs with CI set, so a test runner that watches for changes runs once', function () {
+  var dir = projectWith('process.exit(process.env.CI === "true" ? 0 : 1);');
+  assert.strictEqual(QUALITY.run({ check: 'npm-test', cwd: dir, name: 'projectCheck' }).status, 'PASS');
+});
+
 test('a project profile is found from the files of the project', function () {
   function folder(files) {
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-profile-'));
@@ -218,12 +225,17 @@ test('a project profile is found from the files of the project', function () {
 
 test('the project check comes from the request, or from a real test script, and is skipped without installed packages', function () {
   var withTests = projectWith('process.exit(0);');
-  assert.deepStrictEqual(PROFILES.checks(withTests, {}, []), [{ name: 'projectCheck', check: 'npm-test' }]);
+  var AUTO = { auto: true };
+  assert.strictEqual(PROFILES.checks(withTests, {}, [])[0].check, '', 'off until the user turns it on');
+  assert.deepStrictEqual(PROFILES.checks(withTests, {}, [], AUTO), [{ name: 'projectCheck', check: 'npm-test' }]);
   assert.strictEqual(PROFILES.checks(withTests, { taskCheck: 'node-test' }, [])[0].check, 'node-test');
   fs.writeFileSync(path.join(withTests, 'package.json'), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }), 'utf8');
-  assert.strictEqual(PROFILES.checks(withTests, {}, [])[0].check, '');
+  assert.strictEqual(PROFILES.checks(withTests, {}, [], AUTO)[0].check, '');
   fs.writeFileSync(path.join(withTests, 'package.json'), JSON.stringify({ scripts: { test: 'node check.js' }, dependencies: { leftpad: '1' } }), 'utf8');
-  assert.strictEqual(PROFILES.checks(withTests, {}, [])[0].check, '', 'packages are not installed, so the tests cannot run');
+  assert.strictEqual(PROFILES.checks(withTests, {}, [], AUTO)[0].check, '', 'packages are not installed, so the tests cannot run');
+  var installed = projectWith('process.exit(0);');
+  fs.mkdirSync(path.join(installed, 'node_modules'));
+  assert.strictEqual(PROFILES.checks(withTests, {}, [], { auto: true, depsFrom: installed })[0].check, 'npm-test', 'a worktree uses the packages of its project');
   assert.strictEqual(PROFILES.checks(withTests, { taskCheck: 'npm-test' }, [])[0].check, 'npm-test', 'the operator asked for it');
 });
 
@@ -244,7 +256,13 @@ test('only an SPFx project gets the compatibility rules, on the files the build 
 });
 
 test('a build without a chosen check still runs the project tests at the end, and a failure stops it', function () {
+  var off = newWorld('process.exit(1);');
+  setRequest(off, function (r) { delete r.taskCheck; });
+  assert.strictEqual(worker(off, ['run-once']).status, 0, 'without the setting the tests of the project are not run');
+  assert.deepStrictEqual(statuses(stored(off)), ['SKIPPED']);
+
   var good = newWorld(CHECK_BUILT);
+  autoCheck(good);
   setRequest(good, function (r) { delete r.taskCheck; });
   var out = worker(good, ['run-once']);
   assert.strictEqual(out.status, 0, out.stdout + out.stderr);
@@ -254,6 +272,7 @@ test('a build without a chosen check still runs the project tests at the end, an
   assert.deepStrictEqual(built.executionResult.quality.map(function (q) { return q.name + ' ' + q.status; }), ['projectCheck PASS']);
 
   var bad = newWorld('process.exit(1);');
+  autoCheck(bad);
   setRequest(bad, function (r) { delete r.taskCheck; });
   assert.notStrictEqual(worker(bad, ['run-once']).status, 0);
   var failed = stored(bad);

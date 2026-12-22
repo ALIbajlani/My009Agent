@@ -25,6 +25,11 @@ function root() {
 
 function row(name, status, message) { return { name: name, status: status, message: message }; }
 
+function checkVersion(base) {
+  try { return row('version', 'OK', 'agent ' + fs.readFileSync(path.join(base, '.agent', 'VERSION'), 'utf8').trim().slice(0, 40)); }
+  catch (err) { return row('version', 'WARN', 'no .agent/VERSION file: run the installer again to upgrade this copy'); }
+}
+
 function checkNode() {
   var major = Number(process.versions.node.split('.')[0]);
   var sqlite = false;
@@ -116,7 +121,7 @@ function checkDatabase(base) {
 
 function run(now) {
   var base = root();
-  var rows = [checkNode(), checkGit(), checkClaude(), checkHooks(base)].concat(checkState(base, now || Date.now()));
+  var rows = [checkVersion(base), checkNode(), checkGit(), checkClaude(), checkHooks(base)].concat(checkState(base, now || Date.now()));
   rows.push(checkDatabase(base));
   var failed = rows.some(function (r) { return r.status === 'FAIL'; });
   return { ready: !failed, checks: rows };

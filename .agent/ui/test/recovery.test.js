@@ -176,6 +176,7 @@ test('the panel pauses and cancels a request through the worker, and refuses an 
   assert.throws(function () { server.controlRequest('req-r', 'delete-everything'); }, /pause/);
   assert.throws(function () { server.controlRequest('req-none', 'cancel'); });
   assert.throws(function () { server.controlRequest('req-r', 'pause'); }, /not being built/);
+  assert.throws(function () { server.controlRequest('req-r', 'resume'); }, 'a request that is not halted is refused here, not silently by the worker');
   server.controlRequest('req-r', 'cancel');
   assert.strictEqual(stored(w).status, 'cancelled');
 });
@@ -192,6 +193,12 @@ test('the panel shows what a build changed, and sets a budget through the worker
   var diff = server.readDiff('req-r');
   assert.ok(diff.content.indexOf('+built by fake claude') !== -1, 'a new file that git does not track yet is shown with its text: ' + diff.content);
   assert.ok(/^Changes of agent\/req-r against /.test(diff.title), diff.title);
+
+  git(w.project, ['checkout', '-q', '-b', 'other-work']);
+  delete require.cache[require.resolve(serverFile)];
+  server = require(serverFile);
+  assert.throws(function () { server.readDiff('req-r'); }, 'the folder is on another branch now');
+  git(w.project, ['checkout', '-q', 'agent/req-r']);
 
   var list = JSON.parse(fs.readFileSync(w.file, 'utf8'));
   list[0].baseBranch = '--output=stolen.txt';
@@ -222,6 +229,8 @@ test('the request card shows the criteria, the checks, the review, and the contr
   assert.strictEqual(api.detailBlock({ status: 'pending' }), '');
   assert.ok(api.controlButtons({ id: 'req-a', kind: 'project', status: 'approved', executionStatus: 'interrupted' }).indexOf('data-control="resume"') !== -1);
   assert.ok(api.controlButtons({ id: 'req-a', kind: 'project', status: 'running', executionStatus: 'running' }).indexOf('data-control="pause"') !== -1);
+  var par = api.controlButtons({ id: 'req-a', kind: 'project', status: 'running', executionStatus: 'running', parallelWorkspace: 'x' });
+  assert.ok(par.indexOf('pause') === -1 && par.indexOf('resume') === -1 && par.indexOf('cancel') !== -1, 'a parallel build can only be cancelled');
   assert.strictEqual(api.controlButtons({ id: 'req-a', kind: 'project', status: 'done' }), '');
   assert.strictEqual(api.controlButtons({ id: 'req-a', kind: 'skill', status: 'approved' }), '');
 });

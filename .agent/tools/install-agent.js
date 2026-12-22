@@ -80,6 +80,12 @@ function keepsProjectCopy(rel) {
   return /^\.agent\/(skills|modes)\//.test(rel);
 }
 
+// The installed version: text for a version file, '' for an install that has none, null for no install.
+function versionOf(folder) {
+  if (!fs.existsSync(path.join(folder, '.agent', 'tools'))) { return null; }
+  try { return fs.readFileSync(path.join(folder, '.agent', 'VERSION'), 'utf8').trim().slice(0, 40); } catch (err) { return ''; }
+}
+
 function copyAgent(target) {
   var files = listFiles(path.join(SOURCE, '.agent'), '.agent', []).concat(EXTRA_FILES);
   var copied = 0;
@@ -207,6 +213,7 @@ function main() {
   }
   if (target === SOURCE) { fail('the target is the agent itself. Pass the project folder.'); }
 
+  var before = versionOf(target);
   var copied = copyAgent(target);
   var rules = mergePermissions(target);
 
@@ -220,6 +227,7 @@ function main() {
   var graph = noGraph ? 'not requested (--no-graph)' : buildGraph(target);
 
   console.log('Installed the agent into: ' + target);
+  console.log('  version:            ' + (versionOf(target) || 'unknown') + (before ? ' (was ' + before + ')' : before === '' ? ' (was an install without a version)' : ''));
   console.log('  files copied:       ' + copied);
   console.log('  project hooks kept: ' + imported + ' (now managed from the panel)');
   console.log('  permission rules:   ' + rules + ' added (existing rules kept)');

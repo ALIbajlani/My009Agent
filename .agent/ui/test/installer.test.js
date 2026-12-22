@@ -140,6 +140,24 @@ test('reinstalling keeps skills and modes the project already changed, but updat
   assert.ok(readFile(project, '.agent/ui/server.js').indexOf('// old code') === -1, 'code updated');
 });
 
+test('installing over an older install is the upgrade: the code and version are replaced, the data stays', function () {
+  var requests = '[{"id":"req-old","kind":"project","status":"done"}]';
+  var project = newProject({
+    '.agent/VERSION': '1.5.0\n',
+    '.agent/state/requests.json': requests,
+    '.agent/memory/lessons.jsonl': '{"signature":"old-lesson"}\n',
+    '.agent/tools/worker.js': '// old worker\n'
+  });
+  var out = install(project);
+  assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+  assert.strictEqual(readFile(project, '.agent/VERSION'), readFile(path.resolve(__dirname, '..', '..', '..'), '.agent/VERSION'));
+  assert.ok(/^\d+\.\d+\.\d+\s*$/.test(readFile(project, '.agent/VERSION')));
+  assert.ok(out.stdout.indexOf('1.5.0') !== -1, 'the upgrade is named: ' + out.stdout);
+  assert.ok(readFile(project, '.agent/tools/worker.js').indexOf('// old worker') === -1, 'code updated');
+  assert.strictEqual(readFile(project, '.agent/state/requests.json'), requests, 'requests kept');
+  assert.ok(readFile(project, '.agent/memory/lessons.jsonl').indexOf('old-lesson') !== -1, 'memory kept');
+});
+
 test('installing into a folder that does not exist fails with a clear message', function () {
   var out = install(path.join(os.tmpdir(), 'no-such-project-' + Date.now()));
   assert.strictEqual(out.status, 1);

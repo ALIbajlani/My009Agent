@@ -444,7 +444,7 @@ function detailBlock(r) {
     parts.push('<div class="muted">الميزانية: ' + esc((r.usage || []).length) + ' من ' + esc(r.budget.maxModelCalls) + ' استدعاء للنموذج</div>');
   }
   if (r.budgetStop && r.executionStatus === 'paused') {
-    parts.push('<div><span class="badge warn">توقف: بلغ الميزانية</span> <button data-act="req-budget" data-id="' + esc(r.id) + '">تغيير الميزانية</button> <span class="muted">ثم استكمل البناء.</span></div>');
+    parts.push('<div><span class="badge warn">توقف: بلغ الميزانية</span> <button data-act="req-budget" data-id="' + esc(r.id) + '" data-calls="' + esc((r.budget && r.budget.maxModelCalls) || 0) + '">تغيير الميزانية</button> <span class="muted">ثم استكمل البناء.</span></div>');
   }
   if ((r.completedTasks || []).length && r.status !== 'done') {
     parts.push('<div class="muted">المهام المنجزة: <code>' + esc(r.completedTasks.join(', ')) + '</code></div>');
@@ -464,8 +464,9 @@ function controlButtons(r) {
     return '<button' + (cls ? ' class="' + cls + '"' : '') + ' data-act="req-control" data-control="' + action + '" data-id="' + esc(r.id) + '">' + label + '</button>';
   }
   return '<div class="row" style="margin-top:12px"><span class="spacer"></span>' +
-    (r.executionStatus === 'running' ? button('pause', 'إيقاف مؤقت بعد المهمة الجارية') : '') +
-    (halted ? button('resume', 'استكمال البناء', 'primary') : '') +
+    // A parallel build has no pause and cannot be continued.
+    (r.executionStatus === 'running' && !r.parallelWorkspace ? button('pause', 'إيقاف مؤقت بعد المهمة الجارية') : '') +
+    (halted && !r.parallelWorkspace ? button('resume', 'استكمال البناء', 'primary') : '') +
     button('cancel', 'إلغاء الطلب', 'danger') + '</div>';
 }
 
@@ -761,7 +762,7 @@ function act(name, el) {
       }).catch(function (e) { toast(e.message, 'err'); });
       return;
     case 'req-budget':
-      var calls = window.prompt('أقصى عدد لاستدعاءات النموذج لهذا الطلب (0 = بلا حد):', '0');
+      var calls = window.prompt('أقصى عدد لاستدعاءات النموذج لهذا الطلب (0 = بلا حد):', el.dataset.calls || '0');
       if (calls === null) { return; }
       change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/control', { action: 'budget', calls: calls.trim() }, 'تم تغيير الميزانية');
       return;

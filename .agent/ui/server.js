@@ -294,7 +294,12 @@ function decideRequest(id, decision) {
 function controlRequest(id, action, calls) {
   if (['pause', 'resume', 'cancel', 'budget'].indexOf(action) === -1) { throw httpError(400, 'الإجراء يجب أن يكون pause أو resume أو cancel أو budget'); }
   if (action === 'budget' && !/^\d{1,6}$/.test(String(calls))) { throw httpError(400, 'الميزانية عدد صحيح، و0 يعني بلا حد'); }
-  if (!readRequests().some(function (r) { return r.id === id; })) { throw httpError(404, 'الطلب غير موجود'); }
+  var match = readRequests().filter(function (r) { return r.id === id; })[0];
+  if (!match) { throw httpError(404, 'الطلب غير موجود'); }
+  // Resume runs apart from the panel, so what the worker would refuse is refused here, where the user sees it.
+  if (action === 'resume' && (match.parallelWorkspace || ['paused', 'interrupted'].indexOf(match.executionStatus) === -1)) {
+    throw httpError(409, match.parallelWorkspace ? 'البناء المتوازي لا يُستكمل. ألغِ الطلب وأعد بناءه.' : 'هذا الطلب ليس متوقفاً ولا منقطعاً');
+  }
   var worker = path.join(__dirname, '..', 'tools', 'worker.js');
   if (action === 'resume') {
     // A build runs for a long time: it is started on its own and the panel shows its progress.
@@ -440,6 +445,10 @@ function readDiff(id) {
   }
   // A serial build leaves its work in the folder, some of it not yet in git. The worker's tree of
   // the folder holds those files too, and it is what the review reads.
+  // Two requests may share one project folder: the folder shows only the branch it is on.
+  if (!match.parallelStaged && git(['rev-parse', '--abbrev-ref', 'HEAD']).trim() !== match.branch) {
+    throw httpError(409, 'مجلد المشروع الآن على فرع آخر غير ' + match.branch + '، فلا يمكن عرض تغييرات هذا الطلب منه');
+  }
   var tree = match.parallelStaged ? names[1] : require(path.join(__dirname, '..', 'tools', 'worker.js')).workTree(match.folder);
   if (!/^[0-9a-f]{40,64}$/.test(tree)) { throw httpError(409, 'تعذّرت قراءة ملفات المشروع'); }
   var text = git(['diff', names[0], tree, '--']);

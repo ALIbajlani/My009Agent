@@ -118,7 +118,8 @@ function failRequest(request, executionId, message, fields, ctx) {
 // the project folder, or the staging worktree of a parallel build. Returns the check that blocks.
 function finalChecks(request, cwd, depsFrom, changedFiles, ctx, skipProjectCheck) {
   var blocked = null;
-  PROFILES.checks(cwd, request, changedFiles).forEach(function (item) {
+  var auto = PROFILES.settings(STATE).autoProjectCheck === true;
+  PROFILES.checks(cwd, request, changedFiles, { auto: auto, depsFrom: depsFrom }).forEach(function (item) {
     if (blocked || (skipProjectCheck && item.name === 'projectCheck')) { return; }
     var check = QUALITY.run({ check: item.check, files: item.files, cwd: cwd, depsFrom: depsFrom, name: item.name,
       logPath: path.join(STATE, 'runs', request.id + '-' + item.name + '.log') });
@@ -130,7 +131,8 @@ function finalChecks(request, cwd, depsFrom, changedFiles, ctx, skipProjectCheck
 }
 
 function changedFilesOf(cwd, from, to) {
-  return git(cwd, ['diff', '--name-only', from, to]).out.split(/\r?\n/).filter(Boolean);
+  // -z gives the names as they are; without it git quotes a name that is not ASCII.
+  return git(cwd, ['diff', '--name-only', '-z', from, to]).out.split('\0').filter(Boolean);
 }
 
 // Removes what a parallel build made in git: the task worktrees, the staging worktree, and their

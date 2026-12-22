@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 87% (13 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07, 08, 09; PHASE 04 skipped by the user)
+Overall V2: 93% (14 of 15 implementation milestones: PHASE 01A to 01F, 02, 03, 05, 06, 07, 08, 09, 10; PHASE 04 skipped by the user)
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -212,9 +212,16 @@ Notes:
 - Not built: new animation states, overlay, restore after restart, FPS tuning, resource logging (D-078, D-079). Report: `development/reports/PHASE-09-REPORT.md`.
 - Status: COMPLETED (reduced scope).
 
-## Next phase (not started)
+### PHASE 10 — Release (2026-12-22)
+- `.agent/VERSION` (2.0.0); the doctor and the installer print it. New `CHANGELOG.md`.
+- Upgrade is the installer run again: a new test shows the code and version are replaced and requests and memory are kept.
+- An independent code review of PHASE 05 to 09 found 9 issues; all 9 are fixed (list in the report). The largest: the automatic `npm test` is now off unless `autoProjectCheck` is set.
+- Not built: upgrade manager with rollback, benchmark suite (D-080 to D-082). Report: `development/reports/PHASE-10-REPORT.md`.
+- Status: COMPLETED (reduced scope). The git tag is for the user to create.
 
-PHASE 10 — Release. It needs its own approval.
+## What is left
+
+PHASE 04 (core refactoring) was skipped by the user's choice. Nothing else is planned.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

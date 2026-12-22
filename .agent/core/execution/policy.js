@@ -31,7 +31,8 @@ function memoryBlock(request, folder, step) {
     var rules = MEMORY.activeRules({ kinds: [request.kind], projects: [folder], files: files, filesUnknown: !files.length });
     var block = MEMORY.rulesBlock(rules);
     // A count that cannot be written must not stop a build.
-    if (block) { try { MEMORY.recordUse(rules); } catch (err) { /* information only */ } }
+    // The block has a size limit, so count only the rules that are in it.
+    if (block) { try { MEMORY.recordUse(rules.filter(function (r) { return block.indexOf(r.rule) !== -1; })); } catch (err) { /* information only */ } }
     return block ? '\n\n' + block : '';
   } catch (err) { return ''; }
 }

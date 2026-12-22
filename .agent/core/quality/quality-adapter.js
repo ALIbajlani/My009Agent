@@ -47,12 +47,13 @@ function run(options) {
   var command = commandFor(options.check, options.files);
   if (!command) { return result(options, 'ERROR', null, 'unsupported taskCheck "' + options.check + '" (use npm-test or node-test)'); }
 
-  var env = process.env;
+  // CI tells test runners that watch for changes (react-scripts, vitest) to run once and exit.
+  var env = Object.assign({}, process.env, { CI: 'true' });
   if (options.depsFrom) {
     var modules = path.join(options.depsFrom, 'node_modules');
     // Windows names the variable "Path"; a second key that differs only in case would be ambiguous.
     var pathKey = Object.keys(process.env).filter(function (key) { return key.toUpperCase() === 'PATH'; })[0] || 'PATH';
-    env = Object.assign({}, process.env, { NODE_PATH: modules });
+    env.NODE_PATH = modules;
     env[pathKey] = path.join(modules, '.bin') + path.delimiter + (process.env[pathKey] || '');
   }
   var child = childProcess.spawnSync(command[0], command[1], {
