@@ -186,10 +186,11 @@ test('a project request cannot be closed with a plain done', function () {
   assert.strictEqual(loadRequests(w.root)[0].status, 'approved');
 });
 
-test('the project settings deny pushing, merging, hard resets, and reading secrets', function () {
+// Pushing is allowed since the owner removed that rule on 2026-12-20. The worker still never pushes.
+test('the project settings deny merging, hard resets, and reading secrets', function () {
   var settings = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
   var deny = settings.permissions.deny;
-  ['Bash(git push *)', 'Bash(git merge *)', 'Bash(git reset --hard*)', 'Bash(rm -rf *)', 'Read(./.env)'].forEach(function (rule) {
+  ['Bash(git merge *)', 'Bash(git reset --hard*)', 'Bash(rm -rf *)', 'Read(./.env)'].forEach(function (rule) {
     assert.ok(deny.indexOf(rule) !== -1, 'deny ' + rule);
   });
   assert.strictEqual(settings.permissions.allow.indexOf('Bash(git commit *)'), -1, 'the agent cannot commit from its own session; the worker commits on agent/<id>');
@@ -200,7 +201,7 @@ test('the installer gives a new project the same permissions', function () {
   var out = childProcess.spawnSync(process.execPath, [INSTALLER, w.project, '--no-graph'], { encoding: 'utf8' });
   assert.strictEqual(out.status, 0, out.stdout + out.stderr);
   var settings = JSON.parse(fs.readFileSync(path.join(w.project, '.claude', 'settings.json'), 'utf8'));
-  assert.ok(settings.permissions.deny.indexOf('Bash(git push *)') !== -1);
+  assert.ok(settings.permissions.deny.indexOf('Bash(git merge *)') !== -1);
 });
 
 test('the watcher announces a request as soon as it is approved', async function () {

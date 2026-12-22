@@ -1,0 +1,14 @@
+{
+  "id": "req-fixture-approved-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\approved-app",
+  "text": "Synthetic fixture: approved project plan ready to run.",
+  "status": "approved",
+  "createdAt": "2026-01-03T11:00:00.000Z",
+  "decidedAt": "2026-01-03T11:05:00.000Z",
+  "updatedAt": "2026-01-03T11:05:00.000Z",
+  "branch": "agent/req-fixture-approved-01",
+  "baseBranch": "master",
+  "result": ""
+}

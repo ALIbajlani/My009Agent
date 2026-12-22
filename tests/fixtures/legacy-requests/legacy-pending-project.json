@@ -1,0 +1,10 @@
+{
+  "id": "req-fixture-pending-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\demo-app",
+  "text": "Synthetic fixture: build a static demo page.",
+  "status": "pending",
+  "createdAt": "2026-01-01T10:00:00.000Z",
+  "result": ""
+}

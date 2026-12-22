@@ -1,0 +1,16 @@
+{
+  "id": "req-fixture-running-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\running-app",
+  "text": "Synthetic fixture: project currently building.",
+  "status": "running",
+  "createdAt": "2026-01-05T12:00:00.000Z",
+  "updatedAt": "2026-01-05T12:10:00.000Z",
+  "decidedAt": "2026-01-05T12:02:00.000Z",
+  "branch": "agent/req-fixture-running-01",
+  "baseBranch": "master",
+  "model": "fixture-model-a",
+  "routing": "synthetic routing reason",
+  "result": ""
+}

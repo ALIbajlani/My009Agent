@@ -1,0 +1,10 @@
+{
+  "id": "req-fixture-rejected-hook-01",
+  "kind": "hook",
+  "name": "",
+  "text": "Synthetic fixture: rejected hook request.",
+  "status": "rejected",
+  "createdAt": "",
+  "result": "Synthetic rejected hook request",
+  "updatedAt": "2026-01-04T08:30:00.000Z"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "req-fixture-built-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\built-app",
+  "text": "Synthetic fixture: project built and waiting for review.",
+  "status": "built",
+  "createdAt": "2026-01-06T13:00:00.000Z",
+  "decidedAt": "2026-01-06T13:05:00.000Z",
+  "updatedAt": "2026-01-06T13:40:00.000Z",
+  "branch": "agent/req-fixture-built-01",
+  "baseBranch": "master",
+  "model": "fixture-model-b",
+  "routing": "synthetic routing reason",
+  "taskPlanFile": ".agent/plans/req-fixture-built-01.json",
+  "taskPlanStatus": "draft",
+  "taskCount": 2,
+  "taskPlanHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "completedTasks": ["task-one", "task-two"],
+  "result": "Synthetic build finished with fixture-model-b."
+}

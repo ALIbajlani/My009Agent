@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agent009/contracts/event.schema.json",
+  "contractVersion": "1.0",
+  "title": "Agent 009 Canonical Event Contract",
+  "description": "Canonical event envelope for the Agent 009 event stream (extends master plan section 10). Timestamps are ISO-8601 UTC. Long text is stored via path reference; data payload JSON must not exceed 8192 bytes. Legacy streams (events.jsonl companion schema, worker-monitor.jsonl) keep their existing format during transition.",
+  "type": "object",
+  "required": ["eventId", "schemaVersion", "type", "requestId", "executionId", "taskId", "timestamp", "source", "sequence", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "eventId": { "type": "string", "pattern": "^evt-[A-Za-z0-9-]+$" },
+    "schemaVersion": { "const": "1.0" },
+    "type": {
+      "enum": [
+        "request.created",
+        "plan.created",
+        "plan.approved",
+        "plan.rejected",
+        "execution.started",
+        "execution.completed",
+        "execution.failed",
+        "task.started",
+        "task.completed",
+        "task.failed",
+        "review.started",
+        "review.passed",
+        "review.blocked",
+        "memory.lesson.created",
+        "memory.proposal.created",
+        "memory.decision.approved",
+        "worker.interrupted",
+        "budget.warning",
+        "budget.exceeded",
+        "request.status.changed",
+        "plan.version.created",
+        "plan.superseded",
+        "review.error",
+        "review.stale",
+        "execution.paused",
+        "execution.resumed",
+        "execution.cancelled",
+        "execution.interrupted",
+        "integration.committed",
+        "integration.ready_to_merge",
+        "integration.merged",
+        "memory.rule.evaluated",
+        "memory.rule.renewed",
+        "memory.rule.retired"
+      ]
+    },
+    "requestId": {
+      "anyOf": [
+        { "type": "string", "pattern": "^req-[A-Za-z0-9-]+$" },
+        { "type": "null" }
+      ]
+    },
+    "executionId": {
+      "anyOf": [
+        { "type": "string", "pattern": "^exec-[A-Za-z0-9-]+$" },
+        { "type": "null" }
+      ]
+    },
+    "taskId": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 128 },
+        { "type": "null" }
+      ]
+    },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "source": { "enum": ["worker", "server", "cli", "companion", "memory", "system", "migration"] },
+    "sequence": { "type": "integer", "minimum": 0 },
+    "data": { "type": "object" }
+  }
+}

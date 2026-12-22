@@ -1,0 +1,10 @@
+{
+  "id": "req-fixture-done-hook-01",
+  "kind": "hook",
+  "name": "",
+  "text": "Synthetic fixture: create a documentation hook entry.",
+  "status": "done",
+  "createdAt": "2026-01-15T09:10:00.000Z",
+  "updatedAt": "2026-01-15T09:15:00.000Z",
+  "result": "Synthetic hook artifact recorded in the fixtures."
+}

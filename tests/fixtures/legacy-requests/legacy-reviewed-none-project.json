@@ -1,0 +1,15 @@
+{
+  "id": "req-fixture-reviewed-none-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\reviewed-none-app",
+  "text": "Synthetic fixture: reviewed project with no usable verdict.",
+  "status": "reviewed",
+  "createdAt": "2026-01-09T16:00:00.000Z",
+  "decidedAt": "2026-01-09T16:02:00.000Z",
+  "updatedAt": "2026-01-09T16:25:00.000Z",
+  "branch": "agent/req-fixture-reviewed-none-01",
+  "baseBranch": "master",
+  "verdict": "NONE",
+  "result": "review verdict: NONE"
+}

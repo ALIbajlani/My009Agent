@@ -1,0 +1,11 @@
+{
+  "id": "req-fixture-done-update-01",
+  "kind": "update",
+  "name": "",
+  "folder": "D:\\Fixtures\\done-app",
+  "text": "Synthetic fixture: finished update request without branch fields.",
+  "status": "done",
+  "createdAt": "2026-01-17T09:30:00.000Z",
+  "updatedAt": "2026-01-17T09:35:00.000Z",
+  "result": "Synthetic update finished on the target project."
+}

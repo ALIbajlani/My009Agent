@@ -1,0 +1,10 @@
+{
+  "id": "req-fixture-done-bare-01",
+  "kind": "project",
+  "name": "",
+  "text": "Synthetic fixture: older finished project without branch or review evidence.",
+  "status": "done",
+  "createdAt": "2026-01-13T08:00:00.000Z",
+  "updatedAt": "2026-01-13T08:15:00.000Z",
+  "result": "Synthetic finished project (no evidence fields recorded)."
+}

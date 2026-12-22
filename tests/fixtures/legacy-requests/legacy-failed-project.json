@@ -1,0 +1,20 @@
+{
+  "id": "req-fixture-failed-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\failed-app",
+  "text": "Synthetic fixture: project build failed on a task.",
+  "status": "failed",
+  "createdAt": "2026-01-11T18:00:00.000Z",
+  "decidedAt": "2026-01-11T18:02:00.000Z",
+  "updatedAt": "2026-01-11T18:20:00.000Z",
+  "branch": "agent/req-fixture-failed-01",
+  "baseBranch": "master",
+  "model": "fixture-model-e",
+  "taskPlanFile": ".agent/plans/req-fixture-failed-01.json",
+  "taskPlanStatus": "draft",
+  "taskCount": 3,
+  "taskPlanHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "completedTasks": ["task-one"],
+  "result": "task task-two exited with code 1. Log: synthetic log path"
+}

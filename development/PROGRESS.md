@@ -1,0 +1,109 @@
+# PROGRESS — MySubAgent 009 V2
+
+Format based on master plan §PROGRESS TRACKING FORMAT (revised in `V2-MASTER-PLAN-REVISED.md` §13 to
+reflect the PHASE 01 split 01A–01F; percentages are documentation/implementation status, not test
+coverage).
+
+```
+Phase 00 Baseline: 100%
+Phase 00.5 Architecture Decisions and Reconciliation: 100%
+Phase 01A Architecture Contracts: 100%
+Phase 01B State Machine: 0%
+Phase 01C Execution Parity: 0%
+Phase 01D Quality Baseline: 0%
+Phase 01E Plans and Reviews: 0%
+Phase 01F Doctor and Stabilization: 0%
+Phase 02 Database: 0%
+Phase 03 Recovery: 0%
+Phase 04 Core: 0%
+Phase 05 Quality: 0%
+Phase 06 Intelligence: 0%
+Phase 07 Memory: 0%
+Phase 08 Dashboard: 0%
+Phase 09 Companion: 0%
+Phase 10 Release: 0%
+Overall V2: 7% (1 of 15 implementation milestones: PHASE 01A contracts only; not wired)
+Current: PHASE 01A - COMPLETED (contracts, profiles, CS rules, fixtures, tests only), awaiting human approval of PHASE 01B
+```
+
+Notes:
+- PHASE 00 and 00.5 are analysis/design only; they do not count toward V2 implementation progress.
+- PHASE 01A adds pure contract modules under `.agent/core/contracts/` and tests under `tests/contracts/`.
+  No runtime module requires them and no live behavior changed; runtime wiring starts only in PHASE 01B+.
+- PHASE 00.5 produced PROPOSED decisions only; ADR-OPEN-03, ADR-OPEN-04 (with amendment), and
+  ADR-OPEN-05 were approved by the owner for PHASE 01A on 2026-12-20 (see `DECISIONS.md` §5–§6).
+
+## Phase log
+
+### PHASE 00 — Baseline and Documentation Only (2026-12-20)
+- Mode: analysis + documentation only. No application source changed.
+- Created 11 master-plan documents, 6 additional requested analysis documents, `ROADMAP.md`, and 1 final report (all under `development/`).
+- Baseline tests executed with Node v20.18.0:
+  - companion: 69 passed / 0 failed
+  - root runner hardening: PASS (3 checks)
+  - agent UI/tools: 138 passed / 3 failed (141 cases)
+  - failures root cause: commit `467933f` removed `Bash(git push *)` from `.claude/settings.json` deny
+    while tests expect it.
+- Verified `git status`: only untracked `V2-MASTER-PLAN.md` and `development/`.
+- Status: COMPLETED. PHASE 01 not started (waiting for explicit human approval).
+
+### PHASE 00.5 — Architecture Decisions and Master Plan Reconciliation (2026-12-20)
+- Mode: documentation and design only. No application source, tests, hooks, settings, runtime config,
+  live state, or memory changed; no dependencies, database, upgrade, worktree, or commit/push.
+- Created 10 documents: `V2-MASTER-PLAN-REVISED.md`, `ARCHITECTURE-DECISIONS-V2.md`,
+  `MASTER-PLAN-RECONCILIATION.md`, `STATE-MODEL-V2.md`, `WORKFLOW-PROFILES.md`,
+  `EXECUTION-PARITY-SPEC.md`, `DATABASE-DESIGN-V2.md`, `TRACEABILITY-MATRIX.md`,
+  `PHASE-01-DETAILED-PLAN.md`, `reports/PHASE-00.5-REPORT.md`.
+- Updated 4 documents: `DECISIONS.md`, `CURRENT_STATUS.md`, `PROGRESS.md`, `ROADMAP.md`.
+- `V2-MASTER-PLAN.md` preserved unchanged.
+- Proposed decisions: ADR-OPEN-01..06 (all PROPOSED, pending human approval); OPEN-07..11 remain open.
+- Reconciled F-MP-001..020: ACCEPT 8, REVISE 9, HUMAN_DECISION_REQUIRED 3, DEFER 0, REJECT 0.
+- Traceability: 50 findings + 50 debt items mapped; 15 consolidated work items.
+- Split PHASE 01 into 01A–01F; each requires its own approval.
+- Baseline not re-run (PHASE 00 results reused; reuse recorded as D-011).
+- Stuck request `req-mvmdigak-gm` documented read-only and left unchanged.
+- Status: COMPLETED. PHASE 01A not started (waiting for explicit human approval).
+
+### PHASE 01A — Architecture Contracts (2026-12-20)
+- Owner approval: `APPROVED: PHASE 01A ONLY`; ADR-OPEN-03, ADR-OPEN-04 (with amendment: classify by
+  actual nature of change, not name/kind; code/behaviour changes follow Engineering + approvals;
+  ambiguous requests require clarification), ADR-OPEN-05 approved and recorded in `DECISIONS.md`.
+- Mode: new contract modules, schemas, fixtures and tests only. No change to `worker.js`,
+  `requests.js`, `server.js`, hooks, `.claude/settings.json`, `CLAUDE.md`, live `.agent/state/`,
+  `.agent/memory/`, or existing tests. No wiring to the live system. No dependencies, no database,
+  no commit/merge/push. PHASE 01B not started.
+- Created under `.agent/core/contracts/`:
+  - `validate.js` (dependency-free JSON-Schema-subset validator),
+  - `request-contract.js` + `schemas/request.schema.json` (legacy + canonical four-axis request),
+  - `workflow-profiles.js` + `workflow-profiles.json` + `schemas/workflow-profiles.schema.json`
+    (Information/Documentation/Engineering profiles, kind defaults, amendment-aware `changeFacts`
+    classification, scope-change rule),
+  - `execution-result.js` + `schemas/execution-result.schema.json`,
+  - `review-result.js` + `schemas/review-result.schema.json` (legacy `VERDICT:` fallback declared),
+  - `errors.js` + `schemas/error.schema.json`,
+  - `events.js` + `schemas/event.schema.json` (34 event types, 8192-byte data cap, ISO UTC),
+  - `consistency-rules.js` (CS-01..CS-21 as executable pure predicates),
+  - `index.js`.
+- Created fixtures: `tests/fixtures/legacy-requests/` (18 synthetic, sanitized JSON records shaped like
+  the observed legacy status/verdict variants + `manifest.json`; 17 schema-valid, 1 unknown-status fixture).
+- Created tests: `tests/contracts/` (10 files, 91 `node:test` cases).
+- Test results (Node v20.18.0):
+  - new contract suite: 91 passed / 0 failed;
+  - companion: 69 passed / 0 failed;
+  - root runner hardening: PASS;
+  - agent-UI: 138 passed / 3 failed (141 cases) — identical to the PHASE 00 baseline; the 3 failures
+    are the pre-existing OPEN-01 push-deny drift (`installer.test.js` ×1, `workflow.test.js` ×2);
+    no new failures.
+- Decisions recorded: D-016..D-021 (location, purity, review fallback, CS-02/CS-12 reconciliation,
+  field shapes/`changeFacts`, verification results).
+- `git status`: new untracked `.agent/core/`, `tests/contracts/`, `tests/fixtures/`, `development/`;
+  pre-existing modified `.qoder/repowiki/knowledge/en/_index.yaml` untouched; pre-existing untracked
+  `V2-MASTER-PLAN.md` untouched.
+- Report: `development/reports/PHASE-01A-REPORT.md`.
+- Status: COMPLETED. PHASE 01B not started (waiting for explicit human approval).
+
+## Next phase (not started)
+
+PHASE 01B — State Machine (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01B`.
+ADR-OPEN-06 is still PROPOSED (needed for PHASE 01C, not 01B). ADR-OPEN-01 remains PROPOSED
+(the 3 pre-existing agent-UI failures stay until PHASE 01F resolves it).

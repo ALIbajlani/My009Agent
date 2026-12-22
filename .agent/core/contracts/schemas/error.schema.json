@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agent009/contracts/error.schema.json",
+  "contractVersion": "1.0",
+  "title": "Agent 009 Error Contract",
+  "description": "Standard error object emitted by worker/server/state operations (PHASE 01A contract, wired in PHASE 01C). category is reserved/null in PHASE 01 and populated with failure classes in PHASE 03.",
+  "type": "object",
+  "required": ["code", "message", "phase", "category", "recoverable", "details"],
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "phase": {
+      "enum": ["plan", "build", "quality", "review", "finish", "state", "workspace", "cli"]
+    },
+    "category": {
+      "enum": ["ENV", "DEPENDENCY", "TEST", "IMPLEMENTATION", "CONTEXT", "REQUIREMENTS", "TIMEOUT", null]
+    },
+    "recoverable": {
+      "type": "boolean"
+    },
+    "details": {
+      "type": "object"
+    },
+    "requestId": {
+      "anyOf": [
+        { "type": "string", "pattern": "^req-[A-Za-z0-9-]+$" },
+        { "type": "null" }
+      ]
+    },
+    "executionId": {
+      "anyOf": [
+        { "type": "string", "pattern": "^exec-[A-Za-z0-9-]+$" },
+        { "type": "null" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agent009/contracts/workflow-profiles.schema.json",
+  "contractVersion": "1.0",
+  "title": "Agent 009 Workflow Profiles Contract",
+  "type": "object",
+  "required": ["schemaVersion", "profiles", "kinds", "kindDefaults", "allowedProfiles", "hardEngineeringKinds", "classification", "profileSpecs"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "description": { "type": "string" },
+    "profiles": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "enum": ["information", "documentation", "engineering"] }
+    },
+    "kinds": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": { "enum": ["project", "update", "hook", "mode", "skill", "other"] }
+    },
+    "kindDefaults": {
+      "type": "object",
+      "required": ["project", "update", "hook", "mode", "skill", "other"],
+      "additionalProperties": false,
+      "properties": {
+        "project": { "enum": ["information", "documentation", "engineering"] },
+        "update": { "enum": ["information", "documentation", "engineering"] },
+        "hook": { "enum": ["information", "documentation", "engineering"] },
+        "mode": { "enum": ["information", "documentation", "engineering"] },
+        "skill": { "enum": ["information", "documentation", "engineering"] },
+        "other": { "enum": ["information", "documentation", "engineering"] }
+      }
+    },
+    "allowedProfiles": {
+      "type": "object",
+      "required": ["project", "update", "hook", "mode", "skill", "other"],
+      "additionalProperties": false,
+      "properties": {
+        "project": { "type": "array", "items": { "enum": ["information", "documentation", "engineering"] } },
+        "update": { "type": "array", "items": { "enum": ["information", "documentation", "engineering"] } },
+        "hook": { "type": "array", "items": { "enum": ["information", "documentation", "engineering"] } },
+        "mode": { "type": "array", "items": { "enum": ["information", "documentation", "engineering"] } },
+        "skill": { "type": "array", "items": { "enum": ["information", "documentation", "engineering"] } },
+        "other": { "type": "array", "items": { "enum": ["information", "documentation", "engineering"] } }
+      }
+    },
+    "hardEngineeringKinds": {
+      "type": "array",
+      "items": { "enum": ["project", "update", "hook", "mode", "skill", "other"] }
+    },
+    "classification": {
+      "type": "object",
+      "required": ["engineeringSignals", "documentationSignals", "informationSignals", "deliverableTypes", "ambiguityFlag", "ambiguityCertainty", "rank"],
+      "additionalProperties": false,
+      "properties": {
+        "engineeringSignals": { "type": "array", "items": { "type": "string" } },
+        "documentationSignals": { "type": "array", "items": { "type": "string" } },
+        "informationSignals": { "type": "array", "items": { "type": "string" } },
+        "deliverableTypes": { "type": "object" },
+        "ambiguityFlag": { "type": "string" },
+        "ambiguityCertainty": { "type": "string" },
+        "rank": { "type": "object" }
+      }
+    },
+    "profileSpecs": {
+      "type": "object",
+      "required": ["information", "documentation", "engineering"],
+      "additionalProperties": false,
+      "properties": {
+        "information": { "$ref": "#/definitions/profileSpec" },
+        "documentation": { "$ref": "#/definitions/profileSpec" },
+        "engineering": { "$ref": "#/definitions/profileSpec" }
+      }
+    }
+  },
+  "definitions": {
+    "profileSpec": {
+      "type": "object",
+      "required": ["modifiesProjectCode", "approval", "planGate", "fastPathWorkflowTargets", "axesApplicability", "initialAxes", "allowedWorkflowStatuses", "completionRequirement"],
+      "additionalProperties": false,
+      "properties": {
+        "modifiesProjectCode": { "type": "boolean" },
+        "approval": { "enum": ["none", "optional_gate", "mandatory_plan"] },
+        "planGate": { "enum": ["optional", "required"] },
+        "fastPathWorkflowTargets": { "type": "array", "items": { "type": "string" } },
+        "axesApplicability": {
+          "type": "object",
+          "required": ["executionStatus", "reviewStatus", "integrationStatus"],
+          "additionalProperties": false,
+          "properties": {
+            "executionStatus": { "type": "boolean" },
+            "reviewStatus": { "type": "boolean" },
+            "integrationStatus": { "type": "boolean" }
+          }
+        },
+        "initialAxes": {
+          "type": "object",
+          "required": ["workflowStatus", "executionStatus", "reviewStatus", "integrationStatus"],
+          "additionalProperties": false,
+          "properties": {
+            "workflowStatus": { "type": "string" },
+            "executionStatus": { "type": "string" },
+            "reviewStatus": { "type": "string" },
+            "integrationStatus": { "type": "string" }
+          }
+        },
+        "allowedWorkflowStatuses": { "type": "array", "items": { "type": "string" } },
+        "completionRequirement": { "type": "string" }
+      }
+    }
+  }
+}

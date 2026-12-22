@@ -1,0 +1,17 @@
+{
+  "id": "req-fixture-reviewed-ok-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\reviewed-app",
+  "text": "Synthetic fixture: reviewed project with an OK verdict.",
+  "status": "reviewed",
+  "createdAt": "2026-01-08T15:00:00.000Z",
+  "decidedAt": "2026-01-08T15:04:00.000Z",
+  "updatedAt": "2026-01-08T15:35:00.000Z",
+  "branch": "agent/req-fixture-reviewed-ok-01",
+  "baseBranch": "master",
+  "model": "fixture-model-d",
+  "verdict": "OK",
+  "reviewedTree": "2222222222222222222222222222222222222222",
+  "result": "review verdict: OK"
+}

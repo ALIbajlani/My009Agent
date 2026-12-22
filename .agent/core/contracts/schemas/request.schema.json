@@ -1,0 +1,233 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agent009/contracts/request.schema.json",
+  "contractVersion": "1.0",
+  "title": "Agent 009 Request Contract",
+  "description": "Request record contract covering the canonical four-axis model (workflowStatus/executionStatus/reviewStatus/integrationStatus + workflowProfile) and legacy stored fields kept for backward compatibility (ADR-OPEN-03/05). Legacy records omit the axes and use status; workflowProfile is derived from kind when absent. Cross-axis invariants CS-01..CS-21 are enforced by consistency-rules.js.",
+  "type": "object",
+  "required": ["id", "kind"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "id": { "type": "string", "pattern": "^req-[A-Za-z0-9-]+$" },
+    "kind": { "enum": ["project", "update", "hook", "mode", "skill", "other"] },
+    "name": { "type": "string", "maxLength": 120 },
+    "folder": { "type": "string", "maxLength": 1024 },
+    "text": { "type": "string", "maxLength": 20000 },
+    "result": { "type": "string", "maxLength": 20000 },
+    "createdAt": {
+      "anyOf": [
+        { "type": "string", "format": "date-time" },
+        { "const": "" }
+      ]
+    },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "decidedAt": { "type": "string", "format": "date-time" },
+
+    "status": {
+      "description": "Legacy status value (derived compatibility view, never the source of truth for canonical records).",
+      "enum": ["pending", "awaiting_approval", "approved", "rejected", "running", "built", "reviewed", "done", "failed"]
+    },
+    "workflowProfile": { "enum": ["information", "documentation", "engineering"] },
+    "workflowStatus": {
+      "enum": ["pending", "planning", "awaiting_approval", "approved", "rejected", "rework", "completed", "cancelled", "legacy_completed"]
+    },
+    "executionStatus": {
+      "enum": ["not_applicable", "not_started", "queued", "running", "validating", "paused", "interrupted", "waiting_for_user", "built", "failed", "timed_out", "budget_exceeded", "cancelled"]
+    },
+    "reviewStatus": {
+      "enum": ["not_applicable", "not_reviewed", "reviewing", "passed", "blocked", "error", "stale"]
+    },
+    "integrationStatus": {
+      "enum": ["not_applicable", "not_integrated", "committed", "ready_to_merge", "merged", "unknown_legacy"]
+    },
+
+    "verdict": { "enum": ["OK", "BLOCKER", "NONE"] },
+    "reviewedTree": {
+      "anyOf": [
+        { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
+        { "const": "" }
+      ]
+    },
+    "branch": { "type": "string", "maxLength": 255 },
+    "baseBranch": { "type": "string", "maxLength": 255 },
+    "parallelCommit": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
+    "parallelBaseCommit": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
+    "parallelStaged": { "type": "boolean" },
+    "completedTasks": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "taskPlanFile": { "type": "string", "maxLength": 1024 },
+    "taskPlanStatus": { "enum": ["draft", "approved", "rejected"] },
+    "taskCount": { "type": "integer", "minimum": 0 },
+    "taskPlanHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "taskCheck": { "enum": ["npm-test", "node-test"] },
+    "model": { "type": "string", "maxLength": 120 },
+    "routing": { "type": "string", "maxLength": 1000 },
+    "usage": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/usageEntry" }
+    },
+
+    "changeFacts": { "$ref": "#/definitions/changeFacts" },
+    "plan": { "$ref": "#/definitions/plan" },
+    "artifact": { "$ref": "#/definitions/artifact" },
+    "review": { "$ref": "#/definitions/reviewRecord" },
+    "integrationEvidence": { "$ref": "#/definitions/integrationEvidence" },
+    "interruptionEvidence": { "$ref": "#/definitions/interruptionEvidence" },
+    "error": { "$ref": "#/definitions/errorContract" },
+    "deliverable": { "type": "string", "maxLength": 20000 },
+    "rowVersion": { "type": "integer", "minimum": 0 },
+    "readOnly": { "type": "boolean" },
+    "transitionsAllowed": { "type": "boolean" },
+    "legacy_extra": { "type": "object" }
+  },
+  "definitions": {
+    "hexSha": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
+    "hash256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "artifactIdentity": {
+      "type": "object",
+      "required": ["kind", "sha"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["commit", "tree"] },
+        "sha": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" }
+      }
+    },
+    "usageEntry": {
+      "type": "object",
+      "required": ["phase", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "phase": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "input": { "type": "number", "minimum": 0 },
+        "output": { "type": "number", "minimum": 0 },
+        "cacheRead": { "type": "number", "minimum": 0 },
+        "cacheWrite": { "type": "number", "minimum": 0 },
+        "costUsd": { "type": "number", "minimum": 0 },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "changeFacts": {
+      "description": "Structured facts describing the actual nature of the change (ADR-OPEN-04 amendment). Classification uses these facts, not only the request kind/name.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "modifiesProjectCode": { "type": "boolean" },
+        "modifiesAgentCode": { "type": "boolean" },
+        "affectsAgentBehavior": { "type": "boolean" },
+        "modifiesAgentConfig": { "type": "boolean" },
+        "readOnly": { "type": "boolean" },
+        "deliverableType": { "enum": ["code", "documentation", "config", "answer"] },
+        "ambiguous": { "type": "boolean" },
+        "certainty": { "enum": ["clear", "ambiguous"] },
+        "summary": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": ["version", "status", "contentHash"],
+      "additionalProperties": false,
+      "properties": {
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "integer", "minimum": 1 },
+        "status": { "enum": ["draft", "awaiting_approval", "approved", "rejected", "superseded"] },
+        "contentHash": { "$ref": "#/definitions/hash256" },
+        "currentHash": { "$ref": "#/definitions/hash256" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "required": ["executionId", "strategy", "branch", "baseBranch", "baseCommit", "identity"],
+      "additionalProperties": false,
+      "properties": {
+        "executionId": { "type": "string", "pattern": "^exec-[A-Za-z0-9-]+$" },
+        "strategy": { "enum": ["serial", "parallel"] },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "baseBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "baseCommit": { "$ref": "#/definitions/hexSha" },
+        "identity": { "$ref": "#/definitions/artifactIdentity" },
+        "commitSha": { "$ref": "#/definitions/hexSha" },
+        "treeSha": { "$ref": "#/definitions/hexSha" }
+      }
+    },
+    "reviewRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verdict": { "enum": ["OK", "BLOCKER", "NONE"] },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "issues": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "requirements": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "reviewedIdentity": { "$ref": "#/definitions/artifactIdentity" },
+        "reviewedArtifactId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "format": { "enum": ["structured", "legacy_first_line"] },
+        "error": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "reviewedTree": { "$ref": "#/definitions/hexSha" },
+        "parallelCommit": { "$ref": "#/definitions/hexSha" }
+      }
+    },
+    "integrationEvidence": {
+      "description": "Human-controlled integration evidence required for integrationStatus=merged (CS-11).",
+      "type": "object",
+      "required": ["method", "commitSha", "confirmedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "enum": ["manual_merge", "detected_merge"] },
+        "commitSha": { "$ref": "#/definitions/hexSha" },
+        "actor": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "confirmedBy": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "confirmedAt": { "type": "string", "format": "date-time" },
+        "note": { "type": "string", "maxLength": 1000 },
+        "evidenceRef": { "type": "string", "maxLength": 1000 }
+      },
+      "anyOf": [
+        { "required": ["actor"] },
+        { "required": ["confirmedBy"] }
+      ]
+    },
+    "interruptionEvidence": {
+      "type": "object",
+      "required": ["reason"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "enum": ["lease_expired", "worker_dead"] },
+        "detectedAt": { "type": "string", "format": "date-time" },
+        "detail": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "errorContract": {
+      "type": "object",
+      "required": ["code", "message", "phase", "category", "recoverable", "details"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,63}$" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "phase": { "enum": ["plan", "build", "quality", "review", "finish", "state", "workspace", "cli"] },
+        "category": { "enum": ["ENV", "DEPENDENCY", "TEST", "IMPLEMENTATION", "CONTEXT", "REQUIREMENTS", "TIMEOUT", null] },
+        "recoverable": { "type": "boolean" },
+        "details": { "type": "object" },
+        "requestId": {
+          "anyOf": [
+            { "type": "string", "pattern": "^req-[A-Za-z0-9-]+$" },
+            { "type": "null" }
+          ]
+        },
+        "executionId": {
+          "anyOf": [
+            { "type": "string", "pattern": "^exec-[A-Za-z0-9-]+$" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,149 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agent009/contracts/execution-result.schema.json",
+  "contractVersion": "1.0",
+  "title": "Agent 009 Normalized Execution Result Contract",
+  "description": "Normalized execution result produced by serial and parallel strategies (contract defined in PHASE 01A, produced in PHASE 01C). Missing values are null or an explicit SKIPPED quality status; no silent omission. Quality statuses: PASS/FAIL/SKIPPED/NOT_APPLICABLE/ERROR; SKIPPED is not PASS.",
+  "type": "object",
+  "required": ["executionId", "requestId", "strategy", "planId", "status", "identity", "tasks", "quality", "error", "startedAt", "finishedAt", "workspace"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "executionId": { "type": "string", "pattern": "^exec-[A-Za-z0-9-]+$" },
+    "requestId": { "type": "string", "pattern": "^req-[A-Za-z0-9-]+$" },
+    "strategy": { "enum": ["serial", "parallel"] },
+    "planId": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 128 },
+        { "type": "null" }
+      ]
+    },
+    "status": { "enum": ["built", "failed", "timed_out", "cancelled", "budget_exceeded"] },
+    "identity": { "$ref": "#/definitions/identityRef" },
+    "tasks": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/taskResult" }
+    },
+    "quality": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/qualityResult" }
+    },
+    "error": {
+      "anyOf": [
+        { "type": "null" },
+        { "$ref": "#/definitions/errorContract" }
+      ]
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "workspace": { "$ref": "#/definitions/workspace" }
+  },
+  "definitions": {
+    "hexSha": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
+    "nullableString": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ]
+    },
+    "nullableHexSha": {
+      "anyOf": [
+        { "$ref": "#/definitions/hexSha" },
+        { "type": "null" }
+      ]
+    },
+    "artifactIdentity": {
+      "type": "object",
+      "required": ["kind", "sha"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["commit", "tree"] },
+        "sha": { "$ref": "#/definitions/hexSha" }
+      }
+    },
+    "identityRef": {
+      "type": "object",
+      "required": ["branch", "baseBranch", "baseCommit", "identity", "commitSha", "treeSha"],
+      "additionalProperties": false,
+      "properties": {
+        "branch": { "$ref": "#/definitions/nullableString" },
+        "baseBranch": { "$ref": "#/definitions/nullableString" },
+        "baseCommit": { "$ref": "#/definitions/nullableHexSha" },
+        "identity": {
+          "anyOf": [
+            { "$ref": "#/definitions/artifactIdentity" },
+            { "type": "null" }
+          ]
+        },
+        "commitSha": { "$ref": "#/definitions/nullableHexSha" },
+        "treeSha": { "$ref": "#/definitions/nullableHexSha" }
+      }
+    },
+    "taskResult": {
+      "type": "object",
+      "required": ["taskId", "status", "attempts", "model", "usageRefs"],
+      "additionalProperties": false,
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "enum": ["pending", "running", "completed", "failed", "skipped", "cancelled"] },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "model": { "$ref": "#/definitions/nullableString" },
+        "usageRefs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    "qualityResult": {
+      "type": "object",
+      "required": ["name", "status", "exitCode", "logPath"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "enum": ["PASS", "FAIL", "SKIPPED", "NOT_APPLICABLE", "ERROR"] },
+        "exitCode": {
+          "anyOf": [
+            { "type": "integer" },
+            { "type": "null" }
+          ]
+        },
+        "logPath": { "$ref": "#/definitions/nullableString" }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "required": ["ref", "cleaned"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "$ref": "#/definitions/nullableString" },
+        "cleaned": { "type": "boolean" },
+        "cleanupWarning": { "type": "string", "maxLength": 2000 }
+      }
+    },
+    "errorContract": {
+      "type": "object",
+      "required": ["code", "message", "phase", "category", "recoverable", "details"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{2,63}$" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "phase": { "enum": ["plan", "build", "quality", "review", "finish", "state", "workspace", "cli"] },
+        "category": { "enum": ["ENV", "DEPENDENCY", "TEST", "IMPLEMENTATION", "CONTEXT", "REQUIREMENTS", "TIMEOUT", null] },
+        "recoverable": { "type": "boolean" },
+        "details": { "type": "object" },
+        "requestId": {
+          "anyOf": [
+            { "type": "string", "pattern": "^req-[A-Za-z0-9-]+$" },
+            { "type": "null" }
+          ]
+        },
+        "executionId": {
+          "anyOf": [
+            { "type": "string", "pattern": "^exec-[A-Za-z0-9-]+$" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

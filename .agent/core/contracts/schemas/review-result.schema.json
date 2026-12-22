@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agent009/contracts/review-result.schema.json",
+  "contractVersion": "1.0",
+  "title": "Agent 009 Review Result Contract",
+  "description": "Structured review result bound to the reviewed artifact identity. Legacy first-line VERDICT: OK|BLOCKER output is a declared fallback; parsing is implemented in PHASE 01E. Missing or invalid review output maps to reviewStatus=error, never passed (CS-07).",
+  "type": "object",
+  "required": ["verdict", "summary", "issues", "requirements", "reviewedIdentity"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "format": { "enum": ["structured", "legacy_first_line"] },
+    "verdict": { "enum": ["OK", "BLOCKER"] },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 4000 },
+    "issues": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/issue" }
+    },
+    "requirements": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/requirement" }
+    },
+    "reviewedIdentity": { "$ref": "#/definitions/artifactIdentity" }
+  },
+  "definitions": {
+    "artifactIdentity": {
+      "type": "object",
+      "required": ["kind", "sha"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["commit", "tree"] },
+        "sha": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" }
+      }
+    },
+    "issue": {
+      "type": "object",
+      "required": ["severity", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "severity": { "enum": ["blocker", "major", "minor"] },
+        "file": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "line": { "type": "integer", "minimum": 0 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      }
+    },
+    "requirement": {
+      "type": "object",
+      "required": ["criterion", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "criterion": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "enum": ["met", "not_met", "unclear"] },
+        "note": { "type": "string", "maxLength": 2000 }
+      }
+    }
+  }
+}

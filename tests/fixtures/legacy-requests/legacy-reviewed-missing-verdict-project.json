@@ -1,0 +1,14 @@
+{
+  "id": "req-fixture-reviewed-missing-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\reviewed-missing-app",
+  "text": "Synthetic fixture: reviewed project with the verdict field missing.",
+  "status": "reviewed",
+  "createdAt": "2026-01-10T17:00:00.000Z",
+  "decidedAt": "2026-01-10T17:02:00.000Z",
+  "updatedAt": "2026-01-10T17:22:00.000Z",
+  "branch": "agent/req-fixture-reviewed-missing-01",
+  "baseBranch": "master",
+  "result": "review verdict: "
+}

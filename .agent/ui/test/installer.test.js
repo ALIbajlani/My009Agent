@@ -104,7 +104,7 @@ test('existing project settings and hooks are kept, and their hooks become manag
 
   var settings = JSON.parse(readFile(project, '.claude/settings.json'));
   assert.ok(settings.permissions.allow.indexOf('Bash(npm *)') !== -1, 'project allow rule kept');
-  assert.ok(settings.permissions.deny.indexOf('Bash(git push *)') !== -1, 'agent deny rule added');
+  assert.ok(settings.permissions.deny.indexOf('Bash(git merge *)') !== -1, 'agent deny rule added');
   assert.ok(JSON.stringify(settings.hooks.Stop).indexOf('echo mine') !== -1, 'own hook kept');
 
   var registry = JSON.parse(readFile(project, '.agent/state/hooks.json'));

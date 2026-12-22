@@ -1,0 +1,35 @@
+{
+  "id": "req-fixture-done-project-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\done-app",
+  "text": "Synthetic fixture: finished project with complete evidence fields.",
+  "status": "done",
+  "createdAt": "2026-01-12T19:00:00.000Z",
+  "decidedAt": "2026-01-12T19:04:00.000Z",
+  "updatedAt": "2026-01-12T19:40:00.000Z",
+  "branch": "agent/req-fixture-done-project-01",
+  "baseBranch": "master",
+  "model": "fixture-model-f",
+  "routing": "synthetic routing reason",
+  "taskPlanFile": ".agent/plans/req-fixture-done-project-01.json",
+  "taskPlanStatus": "draft",
+  "taskCount": 2,
+  "taskPlanHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "completedTasks": ["task-one", "task-two"],
+  "verdict": "OK",
+  "reviewedTree": "3333333333333333333333333333333333333333",
+  "usage": [
+    {
+      "phase": "build",
+      "model": "fixture-model-f",
+      "input": 1200,
+      "output": 300,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "costUsd": 2.1,
+      "at": "2026-01-12T19:30:00.000Z"
+    }
+  ],
+  "result": "Synthetic project finished on its branch and not merged."
+}

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Workflow profile contract (ADR-OPEN-04, approved with amendment 2026-12-20). Three process profiles share one four-axis domain model. Classification follows the actual nature of the change (changeFacts), not only the request kind/name; any software change or change affecting agent behaviour follows the Engineering path; ambiguous requests require clarification. Engineering is always allowed as the stricter path for any kind; project/update can never be downgraded.",
+  "profiles": ["information", "documentation", "engineering"],
+  "kinds": ["project", "update", "hook", "mode", "skill", "other"],
+  "kindDefaults": {
+    "project": "engineering",
+    "update": "engineering",
+    "hook": "documentation",
+    "mode": "documentation",
+    "skill": "documentation",
+    "other": "information"
+  },
+  "allowedProfiles": {
+    "project": ["engineering"],
+    "update": ["engineering"],
+    "hook": ["documentation", "information", "engineering"],
+    "mode": ["documentation", "information", "engineering"],
+    "skill": ["documentation", "information", "engineering"],
+    "other": ["information", "documentation", "engineering"]
+  },
+  "hardEngineeringKinds": ["project", "update"],
+  "classification": {
+    "engineeringSignals": ["modifiesProjectCode", "modifiesAgentCode", "affectsAgentBehavior"],
+    "documentationSignals": ["modifiesAgentConfig"],
+    "informationSignals": ["readOnly"],
+    "deliverableTypes": {
+      "code": "engineering",
+      "documentation": "documentation",
+      "config": "documentation",
+      "answer": "information"
+    },
+    "ambiguityFlag": "ambiguous",
+    "ambiguityCertainty": "ambiguous",
+    "rank": {
+      "information": 0,
+      "documentation": 1,
+      "engineering": 2
+    }
+  },
+  "profileSpecs": {
+    "information": {
+      "modifiesProjectCode": false,
+      "approval": "none",
+      "planGate": "optional",
+      "fastPathWorkflowTargets": ["completed", "rejected", "cancelled"],
+      "axesApplicability": {
+        "executionStatus": false,
+        "reviewStatus": false,
+        "integrationStatus": false
+      },
+      "initialAxes": {
+        "workflowStatus": "pending",
+        "executionStatus": "not_applicable",
+        "reviewStatus": "not_applicable",
+        "integrationStatus": "not_applicable"
+      },
+      "allowedWorkflowStatuses": ["pending", "planning", "awaiting_approval", "approved", "rejected", "completed", "cancelled", "legacy_completed"],
+      "completionRequirement": "deliverable_or_answer_recorded"
+    },
+    "documentation": {
+      "modifiesProjectCode": false,
+      "approval": "optional_gate",
+      "planGate": "optional",
+      "fastPathWorkflowTargets": ["completed", "rejected", "cancelled"],
+      "axesApplicability": {
+        "executionStatus": false,
+        "reviewStatus": false,
+        "integrationStatus": false
+      },
+      "initialAxes": {
+        "workflowStatus": "pending",
+        "executionStatus": "not_applicable",
+        "reviewStatus": "not_applicable",
+        "integrationStatus": "not_applicable"
+      },
+      "allowedWorkflowStatuses": ["pending", "planning", "awaiting_approval", "approved", "rejected", "completed", "cancelled", "legacy_completed"],
+      "completionRequirement": "deliverable_or_answer_recorded"
+    },
+    "engineering": {
+      "modifiesProjectCode": true,
+      "approval": "mandatory_plan",
+      "planGate": "required",
+      "fastPathWorkflowTargets": [],
+      "axesApplicability": {
+        "executionStatus": true,
+        "reviewStatus": true,
+        "integrationStatus": true
+      },
+      "initialAxes": {
+        "workflowStatus": "pending",
+        "executionStatus": "not_started",
+        "reviewStatus": "not_reviewed",
+        "integrationStatus": "not_integrated"
+      },
+      "allowedWorkflowStatuses": ["pending", "planning", "awaiting_approval", "approved", "rejected", "rework", "completed", "cancelled", "legacy_completed"],
+      "completionRequirement": "built_and_review_passed_and_integrated"
+    }
+  }
+}

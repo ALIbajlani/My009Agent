@@ -1,0 +1,157 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Synthetic, sanitized legacy request fixtures shaped like the observed live records (statuses and verdict variants). No real request text, names, paths, or runtime data is included. Expected interpretation values follow STATE-MODEL-V2.md section 6 and guide PHASE 01B LegacyStateAdapter tests.",
+  "fixtures": [
+    {
+      "file": "legacy-pending-project.json",
+      "kind": "project",
+      "status": "pending",
+      "expectedProfile": "engineering",
+      "interpretation": "pending",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-awaiting-approval-project.json",
+      "kind": "project",
+      "status": "awaiting_approval",
+      "expectedProfile": "engineering",
+      "interpretation": "awaiting_approval",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-approved-project.json",
+      "kind": "project",
+      "status": "approved",
+      "expectedProfile": "engineering",
+      "interpretation": "approved",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-rejected-hook.json",
+      "kind": "hook",
+      "status": "rejected",
+      "expectedProfile": "documentation",
+      "interpretation": "rejected",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-running-project.json",
+      "kind": "project",
+      "status": "running",
+      "expectedProfile": "engineering",
+      "interpretation": "running",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-built-project.json",
+      "kind": "project",
+      "status": "built",
+      "expectedProfile": "engineering",
+      "interpretation": "built",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-reviewed-blocker-project.json",
+      "kind": "project",
+      "status": "reviewed",
+      "verdict": "BLOCKER",
+      "expectedProfile": "engineering",
+      "interpretation": "blocked",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-reviewed-ok-project.json",
+      "kind": "project",
+      "status": "reviewed",
+      "verdict": "OK",
+      "expectedProfile": "engineering",
+      "interpretation": "reviewed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-reviewed-none-project.json",
+      "kind": "project",
+      "status": "reviewed",
+      "verdict": "NONE",
+      "expectedProfile": "engineering",
+      "interpretation": "reviewed_unverified",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-reviewed-missing-verdict-project.json",
+      "kind": "project",
+      "status": "reviewed",
+      "verdict": null,
+      "expectedProfile": "engineering",
+      "interpretation": "reviewed_unverified",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-failed-project.json",
+      "kind": "project",
+      "status": "failed",
+      "expectedProfile": "engineering",
+      "interpretation": "failed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-done-project.json",
+      "kind": "project",
+      "status": "done",
+      "verdict": "OK",
+      "expectedProfile": "engineering",
+      "interpretation": "legacy_completed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-done-project-no-evidence.json",
+      "kind": "project",
+      "status": "done",
+      "verdict": null,
+      "expectedProfile": "engineering",
+      "interpretation": "legacy_completed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-done-skill.json",
+      "kind": "skill",
+      "status": "done",
+      "expectedProfile": "documentation",
+      "interpretation": "legacy_completed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-done-hook.json",
+      "kind": "hook",
+      "status": "done",
+      "expectedProfile": "documentation",
+      "interpretation": "legacy_completed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-rejected-skill.json",
+      "kind": "skill",
+      "status": "rejected",
+      "expectedProfile": "documentation",
+      "interpretation": "rejected",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-done-update.json",
+      "kind": "update",
+      "status": "done",
+      "expectedProfile": "engineering",
+      "interpretation": "legacy_completed",
+      "schemaValid": true
+    },
+    {
+      "file": "legacy-unknown-status.json",
+      "kind": "other",
+      "status": "mystery_legacy_value",
+      "expectedProfile": "information",
+      "interpretation": "unknown",
+      "schemaValid": false,
+      "note": "Unknown legacy status is outside the contract enum; PHASE 01B adapter must tolerate it read-only with warnings and no crash."
+    }
+  ]
+}

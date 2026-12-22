@@ -1,0 +1,10 @@
+{
+  "id": "req-fixture-rejected-skill-01",
+  "kind": "skill",
+  "name": "fixture-rejected-skill",
+  "text": "Synthetic fixture: rejected documentation skill request.",
+  "status": "rejected",
+  "createdAt": "2026-01-16T09:20:00.000Z",
+  "updatedAt": "2026-01-16T09:25:00.000Z",
+  "result": "Synthetic rejection recorded."
+}

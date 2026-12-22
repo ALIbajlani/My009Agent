@@ -1,0 +1,10 @@
+{
+  "id": "req-fixture-done-skill-01",
+  "kind": "skill",
+  "name": "fixture-skill",
+  "text": "Synthetic fixture: create a documentation skill.",
+  "status": "done",
+  "createdAt": "2026-01-14T09:00:00.000Z",
+  "updatedAt": "2026-01-14T09:05:00.000Z",
+  "result": "Synthetic skill file created under .agent/skills/."
+}

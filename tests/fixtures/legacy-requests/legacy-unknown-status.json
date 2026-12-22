@@ -1,0 +1,9 @@
+{
+  "id": "req-fixture-unknown-01",
+  "kind": "other",
+  "name": "",
+  "text": "Synthetic fixture: record with an unknown legacy status value.",
+  "status": "mystery_legacy_value",
+  "createdAt": "2026-01-18T10:00:00.000Z",
+  "result": ""
+}

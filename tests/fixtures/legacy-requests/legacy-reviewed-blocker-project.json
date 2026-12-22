@@ -1,0 +1,39 @@
+{
+  "id": "req-fixture-blocker-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\blocked-app",
+  "text": "Synthetic fixture: reviewed project with a BLOCKER verdict.",
+  "status": "reviewed",
+  "createdAt": "2026-01-07T14:00:00.000Z",
+  "decidedAt": "2026-01-07T14:03:00.000Z",
+  "updatedAt": "2026-01-07T14:30:00.000Z",
+  "branch": "agent/req-fixture-blocker-01",
+  "baseBranch": "master",
+  "model": "fixture-model-c",
+  "routing": "synthetic routing reason",
+  "verdict": "BLOCKER",
+  "usage": [
+    {
+      "phase": "build",
+      "model": "fixture-model-c",
+      "input": 1000,
+      "output": 200,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "costUsd": 1.5,
+      "at": "2026-01-07T14:20:00.000Z"
+    },
+    {
+      "phase": "review",
+      "model": "fixture-model-c",
+      "input": 800,
+      "output": 150,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "costUsd": 0.75,
+      "at": "2026-01-07T14:30:00.000Z"
+    }
+  ],
+  "result": "review verdict: BLOCKER"
+}

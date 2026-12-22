@@ -1,0 +1,11 @@
+{
+  "id": "req-fixture-awaiting-01",
+  "kind": "project",
+  "name": "",
+  "folder": "D:\\Fixtures\\awaiting-app",
+  "text": "Synthetic fixture: project waiting for plan approval.",
+  "status": "awaiting_approval",
+  "createdAt": "2026-01-02T09:15:00.000Z",
+  "updatedAt": "2026-01-02T09:20:00.000Z",
+  "result": ""
+}
