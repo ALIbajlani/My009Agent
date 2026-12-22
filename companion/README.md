@@ -45,7 +45,7 @@ Control panel / worker ───────► .agent/state/requests.json ─�
 ```
 
 - **`.agent/hooks/companion-events.js`** runs on `UserPromptSubmit`, `PreToolUse`, `Notification`, and `Stop`. It appends one JSON line per moment. It stores no prompt text, never blocks the agent, and keeps the file under 512 KB.
-- **Request status changes** (running, built, reviewed, done, failed, awaiting approval, rejected) are read from `requests.json`.
+- **Request status changes** (running, built, reviewed, done, failed, awaiting approval, rejected, cancelled, and a build that is paused or interrupted) are read from `requests.json`.
 - **No network.** The companion opens no port and runs no commands for the agent.
 
 Event format, one JSON object per line:
