@@ -3,7 +3,8 @@
 /**
  * Deterministic request State Machine (PHASE 01B).
  *
- * Uses the approved four-axis domain model (development/STATE-MODEL-V2.md) and reuses the PHASE 01A
+ * Uses the approved four-axis domain model, STATE-MODEL-V2.md (kept in the git history: `git show fd15313:development/STATE-MODEL-V2.md`),
+ * and reuses the PHASE 01A
  * contracts (validate, errors, events, workflow-profiles, request-contract, consistency-rules).
  *
  * Public operations:

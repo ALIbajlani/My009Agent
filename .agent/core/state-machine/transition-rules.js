@@ -3,7 +3,7 @@
 /**
  * Transition tables for the Agent 009 four-axis request state model (PHASE 01B).
  *
- * Source of truth: development/STATE-MODEL-V2.md sections 2-4 (approved design).
+ * Source of truth: sections 2-4 of the approved design, STATE-MODEL-V2.md (kept in the git history: `git show fd15313:development/STATE-MODEL-V2.md`).
  * Pure, dependency-free data and small lookup helpers. No I/O, no clock.
  *
  * Axes use the event-contract names (workflow, execution, review, integration) and map to the

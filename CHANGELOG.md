@@ -104,7 +104,8 @@ keeps working from `requests.json` alone.
 
 ### Not in this version
 
-Planned in `development/` and left out, each with its reason in `development/reports/`:
+Planned and left out (the planning documents and the phase reports were in `development/`, which is
+now only in the git history, up to commit `fd15313`):
 the core refactoring (phase 04), lint/build/coverage stages, a context builder and routing history,
 success memory, live push to the panel, new companion animations, a benchmark suite.
 

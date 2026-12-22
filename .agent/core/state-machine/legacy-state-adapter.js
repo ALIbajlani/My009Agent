@@ -3,7 +3,7 @@
 /**
  * LegacyStateAdapter (PHASE 01B) - pure, non-destructive interpretation of stored request records.
  *
- * Source of truth: development/STATE-MODEL-V2.md sections 6 and 7.
+ * Source of truth: sections 6 and 7 of STATE-MODEL-V2.md (kept in the git history: `git show fd15313:development/STATE-MODEL-V2.md`).
  *
  * - `adapt(record)` never mutates or writes anything; it returns a read-only interpretation of a
  *   legacy (status-only) or canonical (four-axis) record.
