@@ -838,7 +838,7 @@ function finish(id) {
 
 // ---------- entry ----------
 
-module.exports = { buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE,BUILD_RULES_FILE: BUILD_RULES_FILE, REVIEW_RULES_FILE: REVIEW_RULES_FILE };
+module.exports = { buildTask: buildTask, parseResult: parseResult, distill: distill, STATE: STATE };
 
 if (require.main === module) {
   var args = process.argv.slice(2);

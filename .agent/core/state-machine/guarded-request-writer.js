@@ -625,13 +625,10 @@ function deleteRequestGuarded(options) {
 }
 
 module.exports = {
-  DEFAULT_LOCK_TIMEOUT_MS: DEFAULT_LOCK_TIMEOUT_MS,
   EVENTS_FILE_NAME: EVENTS_FILE_NAME,
-  PATCH_RESERVED_FIELDS: PATCH_RESERVED_FIELDS,
   MALFORMED_MESSAGE: MALFORMED_MESSAGE,
   readRequestsStrict: readRequestsStrict,
   writeListAtomic: writeListAtomic,
-  appendEventsSync: appendEventsSync,
   transitionRequest: transitionRequest,
   patchRequest: patchRequest,
   createRequestGuarded: createRequestGuarded,

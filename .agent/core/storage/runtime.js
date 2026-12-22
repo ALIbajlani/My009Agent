@@ -30,4 +30,4 @@ function ensure() {
   process.exit(child.status === null ? 1 : child.status);
 }
 
-module.exports = { ensure: ensure, hasSqlite: hasSqlite, applicationNode: applicationNode };
+module.exports = { ensure: ensure, applicationNode: applicationNode };

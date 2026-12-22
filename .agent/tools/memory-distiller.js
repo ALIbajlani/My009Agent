@@ -124,7 +124,7 @@ function afterFinish(request) {
   if (changed) { MEMORY.saveLessons(list); }
 }
 
-module.exports = { RULES_FILE: RULES_FILE, CATEGORIES: CATEGORIES, parse: parse, afterReview: afterReview,
+module.exports = { RULES_FILE: RULES_FILE, parse: parse, afterReview: afterReview,
   checkFailed: checkFailed, afterFinish: afterFinish };
 
 if (require.main === module) {

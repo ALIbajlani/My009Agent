@@ -32,8 +32,7 @@ function checkVersion(base) {
 
 function checkNode() {
   var major = Number(process.versions.node.split('.')[0]);
-  var sqlite = false;
-  try { require('node:sqlite'); sqlite = true; } catch (err) { sqlite = false; }
+  var sqlite = STORE.available();
   var note = 'Node ' + process.version + '; node:sqlite ' + (sqlite ? 'available' : 'not available') + '';
   if (major < PARALLEL_NODE) {
     return row('node', 'WARN', note + '. parallel-build and the node:test suites need Node ' + PARALLEL_NODE + ' or newer: use node-agent009.cmd');
@@ -127,7 +126,7 @@ function run(now) {
   return { ready: !failed, checks: rows };
 }
 
-module.exports = { run: run, checkHooks: checkHooks, checkState: checkState };
+module.exports = { run: run };
 
 if (require.main === module) {
   var report = run();

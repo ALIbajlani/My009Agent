@@ -35,7 +35,6 @@ Claude Code هو العقل، وهذا المشروع هو النظام الذي
 MySubAgent/
 ├── CLAUDE.md                 قواعد كل جلسة (أقسام منها تولّدها اللوحة)
 ├── AGENT_GUIDE.md            دليل الاستخدام
-├── AgentName.txt             اسم الوكيل
 ├── install-agent.bat         تثبيت الوكيل في مشروع آخر
 ├── node-agent009.cmd         تشغيل بـ Node 24
 ├── .gitignore

@@ -107,7 +107,6 @@ function validateRequest(record, options) {
 module.exports = {
   REQUEST_KINDS: REQUEST_KINDS,
   LEGACY_STATUSES: LEGACY_STATUSES,
-  AXES: AXES,
   AXIS_NAMES: AXIS_NAMES,
   hasAxes: hasAxes,
   createInitialAxes: createInitialAxes,

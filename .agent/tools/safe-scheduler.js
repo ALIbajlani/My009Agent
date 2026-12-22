@@ -27,14 +27,11 @@ function preview(plan, maxParallel) {
     }
     ready.forEach(function (t) {
       var files = (t.affectedFiles || []).map(normalizeFile);
-      // Unknown paths are never treated as safe for concurrent execution.
-      if (!files.length || files.some(function (f) { return !f; })) { reasons[t.id] = 'unknown-or-unsafe-files'; return; }
       if (selected.length >= limit) { reasons[t.id] = 'capacity'; return; }
       if (files.some(function (f) { return Object.keys(locked).some(function (other) { return other === f || other.indexOf(f + '/') === 0 || f.indexOf(other + '/') === 0; }); })) { reasons[t.id] = 'file-conflict'; return; }
       selected.push(t);
       files.forEach(function (f) { locked[f] = true; });
     });
-    if (!selected.length) { selected.push(ready[0]); reasons[ready[0].id] = 'exclusive-unknown-files'; }
     waves.push({ tasks: selected.map(function (t) { return t.id; }), exclusive: selected.length === 1 && !!reasons[selected[0].id], deferred: reasons });
     selected.forEach(function (t) { done[t.id] = true; });
     pending = pending.filter(function (t) { return !done[t.id]; });

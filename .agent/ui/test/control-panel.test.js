@@ -102,6 +102,14 @@ function findHookByCommand(command) {
   return matches[matches.length - 1];
 }
 
+// A hook is registered by the agent for a request: the panel has no route that creates one.
+function registerHook(command) {
+  var registry = readRegistry();
+  registry.push({ id: 'hook-' + registry.length, builtin: false, enabled: true, event: 'Stop', matcher: '', condition: '',
+    command: command, timeout: 10, statusMessage: '' });
+  fs.writeFileSync(path.join(root, '.agent/state/hooks.json'), JSON.stringify(registry, null, 2), 'utf8');
+}
+
 function readRegistry() {
   return JSON.parse(readRel('.agent/state/hooks.json'));
 }
@@ -112,7 +120,10 @@ var tests = [];
 function test(name, fn) { tests.push({ name: name, fn: fn }); }
 
 test('skill can be deleted from the agent: file, CLAUDE.md entry and state all update', async function () {
-  var created = await call('POST', '/api/skills', { name: 'temp-skill', title: 'Temp', description: 'When testing deletion' });
+  // A skill is written by the agent for a request. Saving it in the panel lists it in CLAUDE.md.
+  var skillText = '---\nname: temp-skill\ndescription: When testing deletion\n---\n\n# Skill: Temp\n';
+  fs.writeFileSync(path.join(root, '.agent/skills/temp-skill.md'), skillText, 'utf8');
+  var created = await call('PUT', '/api/skills/temp-skill', { content: skillText });
   assert.strictEqual(created.status, 200);
   assert.ok(existsRel('.agent/skills/temp-skill.md'));
   assert.ok(readRel('CLAUDE.md').indexOf('temp-skill') !== -1, 'CLAUDE.md lists the new skill');
@@ -297,10 +308,7 @@ test('a request can be cancelled from the panel', async function () {
 test('custom hook can be deleted and its script file is removed with it', async function () {
   ensureDir(path.join(root, '.agent/hooks/custom'));
   fs.writeFileSync(path.join(root, '.agent/hooks/custom/demo-hook.js'), 'process.exit(0);\n', 'utf8');
-  var created = await call('POST', '/api/hooks', {
-    event: 'Stop', matcher: '', condition: '', command: 'node .agent/hooks/custom/demo-hook.js', timeout: 10, enabled: true
-  });
-  assert.strictEqual(created.status, 200);
+  registerHook('node .agent/hooks/custom/demo-hook.js');
   var hook = findHookByCommand('node .agent/hooks/custom/demo-hook.js');
   assert.ok(hook, 'registered');
 
@@ -311,10 +319,7 @@ test('custom hook can be deleted and its script file is removed with it', async 
 });
 
 test('deleting a hook whose script is outside custom/ keeps that script', async function () {
-  var created = await call('POST', '/api/hooks', {
-    event: 'Stop', matcher: '', condition: '', command: 'node .agent/hooks/post-file-edit.js', timeout: 10, enabled: true
-  });
-  assert.strictEqual(created.status, 200);
+  registerHook('node .agent/hooks/post-file-edit.js');
   var hook = findHookByCommand('node .agent/hooks/post-file-edit.js');
   assert.strictEqual((await call('DELETE', '/api/hooks/' + hook.id)).status, 200);
   assert.ok(existsRel('.agent/hooks/post-file-edit.js'), 'shared script is not deleted');

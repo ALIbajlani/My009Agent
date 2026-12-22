@@ -69,4 +69,4 @@ function settings(stateDir) {
   catch (err) { return {}; }
 }
 
-module.exports = { NAMES: NAMES, detect: detect, checks: checks, settings: settings };
+module.exports = { detect: detect, checks: checks, settings: settings };

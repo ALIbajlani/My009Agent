@@ -44,7 +44,7 @@ if (/memory distiller/.test(prompt)) {
 }
 
 if (/read-only task planner/.test(prompt)) {
-  finish(process.env.FAKE_PLAN_JSON || JSON.stringify({ tasks: [{ id: 'one', text: 'Fix the typo in the footer text.', dependsOn: [], affectedFiles: ['footer.js'] }] }));
+  finish(JSON.stringify({ tasks: [{ id: 'one', text: 'Fix the typo in the footer text.', dependsOn: [], affectedFiles: ['footer.js'] }] }));
 }
 
 if (/Review the changes/.test(prompt)) {

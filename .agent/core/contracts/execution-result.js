@@ -88,7 +88,6 @@ module.exports = {
   EXECUTION_RESULT_STATUSES: EXECUTION_RESULT_STATUSES,
   STRATEGIES: STRATEGIES,
   QUALITY_STATUSES: QUALITY_STATUSES,
-  FAILURE_RESULT_STATUSES: FAILURE_RESULT_STATUSES,
   isQualityPassing: isQualityPassing,
   isQualityBlocking: isQualityBlocking,
   isQualityNonBlocking: isQualityNonBlocking,

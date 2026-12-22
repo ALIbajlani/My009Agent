@@ -33,7 +33,7 @@ function summarize(plan) {
   });
 }
 function load(file) { return validate(JSON.parse(fs.readFileSync(file, 'utf8'))); }
-module.exports = { validate: validate, summarize: summarize, load: load };
+module.exports = { validate: validate, load: load };
 if (require.main === module) {
   try {
     var file = process.argv[2];

@@ -43,7 +43,6 @@ module.exports = {
   checkDelete: machine.checkDelete,
 
   // legacy interpretation
-  adaptLegacy: adapter.adapt,
   legacyStatusView: adapter.legacyStatusView,
   canonicalizeLegacy: adapter.canonicalizeLegacy,
 

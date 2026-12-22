@@ -389,8 +389,6 @@ function canonicalizeLegacy(record) {
 }
 
 module.exports = {
-  SUPPORTED_LEGACY_STATUSES: SUPPORTED_LEGACY_STATUSES,
-  VERDICTS: VERDICTS,
   adapt: adapt,
   legacyStatusView: legacyStatusView,
   effectiveStatus: effectiveStatus,

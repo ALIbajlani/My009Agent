@@ -50,4 +50,4 @@ function normalizeEvent(raw) {
   };
 }
 
-module.exports = { EVENT_TYPES, AGENT_STATES, normalizeEvent };
+module.exports = { EVENT_TYPES, normalizeEvent };

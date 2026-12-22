@@ -40,6 +40,9 @@ Fixes from a review of the whole agent. No new feature.
 - A parallel build whose worker died while git was making a worktree could not be cleaned up.
 - A broken `hooks.json` no longer stops a build after its state was already stored.
 - Dead code removed: unused helpers, exports, style rules, and byte-order marks in six files.
+- The panel's server no longer has the two routes that created a skill or a hook directly. The page
+  never called them: a new skill or hook is a request that the agent builds.
+- Removed `AgentName.txt` (no code read it) and the generated wiki in `.qoder/`.
 - Phase 04 of the plan (the git helpers and the Claude runner as modules) was done after 2.0.0 was
   written; the list under "Not in this version" below still names it.
 

@@ -80,4 +80,4 @@ function row(check) {
   return { name: check.name, status: check.status, exitCode: check.exitCode, logPath: check.logPath };
 }
 
-module.exports = { STATUSES: STATUSES, run: run, passed: passed, blocks: blocks, row: row };
+module.exports = { run: run, passed: passed, blocks: blocks, row: row };

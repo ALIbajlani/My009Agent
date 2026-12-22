@@ -273,7 +273,7 @@ test('the panel refuses approvals that do not come from the opened session', asy
     assert.strictEqual((await request('GET', '/?k=wrong')).status, 403);
     // Not only approvals: a hook runs a command, so every change needs the session.
     var hook = { event: 'Stop', command: 'echo hi', timeout: 5 };
-    assert.strictEqual((await request('POST', '/api/hooks', hook)).status, 403);
+    assert.strictEqual((await request('PUT', '/api/hooks/commit-check', hook)).status, 403);
     assert.strictEqual((await request('POST', '/api/requests', { kind: 'other', text: 'x' })).status, 403);
     var opened = await request('GET', '/?k=' + token);
     assert.strictEqual(opened.status, 302);

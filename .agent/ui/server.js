@@ -560,7 +560,7 @@ function removeBlock(text, key) {
 // CLAUDE.md is part of the cached prompt prefix, so it holds only what rarely changes: the list of
 // modes, skills, and hooks. The active mode and pending requests change often; the inbox hook
 // (.agent/hooks/requests-inbox.js) gives them to the agent at the end of the context instead.
-function syncClaudeMd(agent, registry) {
+function syncClaudeMd(registry) {
   var text = fs.existsSync(FILES.claudeMd) ? readText(FILES.claudeMd) : '# CLAUDE.md\n';
 
   var modes = listModes().map(function (m) {
@@ -593,7 +593,7 @@ function syncAll() {
   var agent = readAgent();
   var registry = readHooks();
   syncSettings(registry, agent);
-  syncClaudeMd(agent, registry);
+  syncClaudeMd(registry);
 }
 
 // ---------- process helpers ----------
@@ -748,30 +748,11 @@ function saveAgent(agent) {
   writeJson(FILES.agent, agent);
 }
 
-function skillTemplate(title, description) {
-  return [
-    '# Skill: ' + title, '',
-    '## When to use', '', description, '',
-    '## Inputs', '', '- ...', '',
-    '## Procedure', '', '1. ...', '',
-    '## Rules', '', '- ...', ''
-  ].join('\n');
-}
-
 function requireContent(body) {
   var content = String(body.content || '');
   if (!content.trim()) { throw httpError(400, 'المحتوى فارغ'); }
   if (content.length > MAX_BODY) { throw httpError(413, 'المحتوى أكبر من الحد المسموح'); }
   return content;
-}
-
-function createSkill(body) {
-  var name = checkName(String(body.name || '').trim());
-  if (fs.existsSync(skillPath(name))) { throw httpError(409, 'توجد مهارة بهذا الاسم'); }
-  var title = String(body.title || name).trim();
-  var description = String(body.description || '').trim();
-  if (!description) { throw httpError(400, 'اكتب متى تُستخدم المهارة'); }
-  writeText(skillPath(name), body.content ? requireContent(body) : skillTemplate(title, description));
 }
 
 function readSkill(name) {
@@ -797,15 +778,6 @@ function findHook(registry, id) {
     if (registry[i].id === id) { return i; }
   }
   throw httpError(404, 'الخطاف غير موجود');
-}
-
-function createHook(body) {
-  var registry = readHooks();
-  var hook = cleanHook(body);
-  hook.id = 'hook-' + Date.now().toString(36);
-  hook.builtin = false;
-  registry.push(hook);
-  writeJson(FILES.hooks, registry);
 }
 
 function updateHook(id, body) {
@@ -892,9 +864,6 @@ function dispatch(method, p, body, res) {
     return mutate(res, function () { saveAgent(cleanAgent(body)); });
   }
 
-  if (method === 'POST' && p === '/api/skills') {
-    return mutate(res, function () { createSkill(body); });
-  }
   if ((m = p.match(/^\/api\/skills\/([^/]+)$/))) {
     var skill = checkName(m[1]);
     if (method === 'GET') { return send(res, 200, readSkill(skill)); }
@@ -943,9 +912,6 @@ function dispatch(method, p, body, res) {
     return send(res, 200, readPlan(m[1]));
   }
 
-  if (method === 'POST' && p === '/api/hooks') {
-    return mutate(res, function () { createHook(body); });
-  }
   if ((m = p.match(/^\/api\/hooks\/([^/]+)$/))) {
     if (method === 'PUT') { return mutate(res, function () { updateHook(m[1], body); }); }
     if (method === 'DELETE') { return mutate(res, function () { deleteHook(m[1]); }); }
@@ -1069,8 +1035,6 @@ module.exports = {
   renewDecision: renewDecision,
   decideProposal: decideProposal,
   graphStatus: graphStatus,
-  markGraphChecked: markGraphChecked,
-  readPlan: readPlan,
   ROOT: ROOT
 };
 

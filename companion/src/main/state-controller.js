@@ -224,4 +224,4 @@ class CompanionStateController {
   }
 }
 
-module.exports = { CompanionStateController, LABELS };
+module.exports = { CompanionStateController };

@@ -136,4 +136,4 @@ function build(root) {
   return { at: new Date().toISOString(), agent: { name: agent.name || '009', mode: agent.mode || '', model: agent.model || '' },
     summary: summary, activity: active, subagents: { count: null, tracked: false }, monitor: { tasks: monitored, recentUnclosed: recentUnclosed.length, eventCount: workerEvents.length, executions: executionList }, intelligence: intelligence(requests, workerEvents), requests: mapped, events: events.slice().reverse() };
 }
-module.exports = { build: build, tailJsonl: tailJsonl };
+module.exports = { build: build };

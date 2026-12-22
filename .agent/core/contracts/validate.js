@@ -267,6 +267,5 @@ module.exports = {
   validate: validate,
   isPlainObject: isPlainObject,
   isIsoUtcTimestamp: isIsoUtcTimestamp,
-  matchesType: matchesType,
   deepEqual: deepEqual
 };

@@ -1020,10 +1020,5 @@ function expand(record, request, profile) {
 }
 
 module.exports = {
-  ACTIONS: ACTIONS,
-  ACTION_ALIASES: ACTION_ALIASES,
   expand: expand,
-  normalizeArtifact: normalizeArtifact,
-  normalizeReviewInput: normalizeReviewInput,
-  inputOf: inputOf
 };
