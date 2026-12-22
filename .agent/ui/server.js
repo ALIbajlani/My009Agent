@@ -13,6 +13,7 @@ var childProcess = require('child_process');
 var crypto = require('crypto');
 var telemetry = require('./telemetry');
 var MEMORY = require('../tools/memory.js');
+var LIFE = require('../tools/lifecycle.js');
 
 var ROOT = process.env.AGENT_ROOT ? path.resolve(process.env.AGENT_ROOT) : path.resolve(__dirname, '..', '..');
 var PORT = Number(process.env.AGENT_UI_PORT) || 4317;
@@ -253,18 +254,24 @@ function createRequest(body) {
   // A skill request carries the name the user chose. The agent may refine it when it writes the skill.
   var name = String(body.name || '').trim();
   if (name && !NAME_RE.test(name)) { throw httpError(400, 'اسم المهارة يجب أن يكون بأحرف إنجليزية صغيرة وأرقام وشرطات فقط'); }
-  var list = readRequests();
-  list.push({
-    id: 'req-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1000).toString(36),
-    kind: kind,
-    name: name,
-    folder: folder,
-    text: text,
-    status: 'pending',
-    createdAt: new Date().toISOString(),
-    result: ''
+  readRequests();   // a broken file stops here, before anything is written
+  lifecycle(function () {
+    LIFE.create({
+      id: 'req-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1000).toString(36),
+      kind: kind,
+      name: name,
+      folder: folder,
+      text: text,
+      createdAt: new Date().toISOString(),
+      result: ''
+    }, 'server');
   });
-  writeRequests(list);
+}
+
+// Every status change goes through the state machine (.agent/tools/lifecycle.js). A change it
+// refuses becomes an HTTP error with the machine's reason.
+function lifecycle(fn) {
+  try { return fn(); } catch (err) { throw httpError(err.status || 500, err.message); }
 }
 
 // Only the control panel decides a plan. The agent cannot approve its own plan.
@@ -276,10 +283,7 @@ function decideRequest(id, decision) {
   if (match.status !== 'awaiting_approval') {
     throw httpError(409, 'the request is not awaiting approval (status: ' + match.status + ')');
   }
-  match.status = decision === 'approve' ? 'approved' : 'rejected';
-  match.decidedAt = new Date().toISOString();
-  writeRequests(list);
-  return match;
+  return lifecycle(function () { return LIFE.decide(match, decision, 'server'); });
 }
 
 // ---------- memory ----------
@@ -384,9 +388,9 @@ function readPlan(id) {
 
 function deleteRequest(id) {
   var list = readRequests();
-  var kept = list.filter(function (r) { return r.id !== id; });
-  if (kept.length === list.length) { throw httpError(404, 'الطلب غير موجود'); }
-  writeRequests(kept);
+  if (!list.some(function (r) { return r.id === id; })) { throw httpError(404, 'الطلب غير موجود'); }
+  // A request that is being planned, built, or reviewed cannot be deleted.
+  lifecycle(function () { LIFE.remove(id, 'server'); });
 }
 
 // Validates a hook from the browser. Throws httpError on bad input.
@@ -967,6 +971,7 @@ module.exports = {
   buildState: buildState,
   writeRequests: writeRequests,
   decideRequest: decideRequest,
+  deleteRequest: deleteRequest,
   addDecision: addDecision,
   revokeDecision: revokeDecision,
   decideProposal: decideProposal,

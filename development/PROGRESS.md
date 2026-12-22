@@ -8,7 +8,7 @@ coverage).
 Phase 00 Baseline: 100%
 Phase 00.5 Architecture Decisions and Reconciliation: 100%
 Phase 01A Architecture Contracts: 100%
-Phase 01B State Machine: 0%
+Phase 01B State Machine: 100%
 Phase 01C Execution Parity: 0%
 Phase 01D Quality Baseline: 0%
 Phase 01E Plans and Reviews: 0%
@@ -22,8 +22,8 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 7% (1 of 15 implementation milestones: PHASE 01A contracts only; not wired)
-Current: PHASE 01A - COMPLETED (contracts, profiles, CS rules, fixtures, tests only), awaiting human approval of PHASE 01B
+Overall V2: 13% (2 of 15 implementation milestones: PHASE 01A and 01B)
+Current: PHASE 01B - COMPLETED (state machine wired into server.js, requests.js, worker.js), awaiting human approval of PHASE 01C
 ```
 
 Notes:
@@ -102,8 +102,17 @@ Notes:
 - Report: `development/reports/PHASE-01A-REPORT.md`.
 - Status: COMPLETED. PHASE 01B not started (waiting for explicit human approval).
 
+### PHASE 01B — State Machine (2026-12-20 modules, 2026-12-22 wiring)
+- Owner approval for the wiring: session of 2026-12-22.
+- Modules and 57 unit cases under `.agent/core/state-machine/` and `tests/state-machine/`.
+- New `.agent/tools/lifecycle.js`; `server.js`, `requests.js`, and `worker.js` change status only through it.
+- New `.agent/ui/test/lifecycle.test.js` (8 integration cases).
+- All suites pass on Node v20.18.0. ADR-OPEN-01 resolved as D-026 (push allowed by the owner).
+- Report: `development/reports/PHASE-01B-REPORT.md`.
+- Status: COMPLETED. PHASE 01C not started.
+
 ## Next phase (not started)
 
-PHASE 01B — State Machine (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01B`.
+PHASE 01C — Execution Parity (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01C`.
 ADR-OPEN-06 is still PROPOSED (needed for PHASE 01C, not 01B). ADR-OPEN-01 remains PROPOSED
 (the 3 pre-existing agent-UI failures stay until PHASE 01F resolves it).

@@ -65,6 +65,13 @@ function isPlain(value) {
   return validator.isPlainObject(value);
 }
 
+// Node 8 ignores mkdirSync's recursive option, and the agent's hooks and CLI still run on it.
+function ensureDir(dir) {
+  if (fs.existsSync(dir)) { return; }
+  ensureDir(path.dirname(dir));
+  try { fs.mkdirSync(dir); } catch (err) { if (err.code !== 'EEXIST') { throw err; } }
+}
+
 function sleep(ms) {
   if (!(ms > 0)) { return; }
   try {
@@ -168,7 +175,7 @@ function readRequestsStrict(file) {
 /** Atomic list write: unique temp file in the same directory + rename; original kept on failure. */
 function writeListAtomic(file, list) {
   var dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
+  ensureDir(dir);
   var text = JSON.stringify(list, null, 2) + '\n';
   var tmp = file + '.' + process.pid + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
   try {
@@ -188,7 +195,7 @@ function writeListAtomic(file, list) {
 
 function appendEventsSync(eventsFile, events) {
   if (!Array.isArray(events) || events.length === 0) { return; }
-  fs.mkdirSync(path.dirname(eventsFile), { recursive: true });
+  ensureDir(path.dirname(eventsFile));
   var lines = events.map(function (event) { return JSON.stringify(event); }).join('\n') + '\n';
   fs.appendFileSync(eventsFile, lines, 'utf8');
 }
@@ -241,7 +248,7 @@ function withLockedList(file, options, fn) {
     return writerFailure('VALIDATION_FAILED', 'options.file (requests.json path) is required', { reason: 'invalid_options' });
   }
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    ensureDir(path.dirname(file));
   } catch (err) {
     return writerFailure('WORKSPACE_ERROR', 'cannot create requests directory: ' + err.message, { reason: 'workspace_error' }, { phase: 'workspace', recoverable: true });
   }

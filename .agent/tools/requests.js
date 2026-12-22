@@ -11,6 +11,12 @@
 var fs = require('fs');
 var path = require('path');
 var server = require(path.resolve(__dirname, '..', 'ui', 'server.js'));
+var LIFE = require('./lifecycle.js');
+
+// A change the state machine refuses is printed with its reason.
+function change(fn) {
+  try { fn(); } catch (err) { console.error(err.message); process.exit(5); }
+}
 
 function usage() {
   console.error('Usage: node .agent/tools/requests.js list | all | watch | done <id> "<result>" | reject <id> "<reason>"');
@@ -61,11 +67,6 @@ function print(list) {
   });
 }
 
-// The plan a request is approved on: PLAN.md for a project, UPDATES/<id>.md for an update.
-function planPathFor(request, folder) {
-  return request.kind === 'update' ? path.join(folder, 'UPDATES', request.id + '.md') : path.join(folder, 'PLAN.md');
-}
-
 // Records the folder and PLAN.md of a project request, then waits for approval in the panel.
 function setPlan(id, folderArg) {
   var folder = path.resolve(process.cwd(), folderArg);
@@ -73,14 +74,12 @@ function setPlan(id, folderArg) {
   var match = list.filter(function (r) { return r.id === id; })[0];
   if (!match) { console.error('No request with id ' + id); process.exit(2); }
   if (match.kind !== 'project' && match.kind !== 'update') { console.error('Only project and update requests need a plan.'); process.exit(3); }
-  var planFile = planPathFor(match, folder);
+  var planFile = LIFE.planFile(match, folder);
   if (!fs.existsSync(planFile)) {
     console.error(path.relative(folder, planFile) + ' not found in ' + folder);
     process.exit(4);
   }
-  match.status = 'awaiting_approval';
-  match.folder = folder;
-  server.writeRequests(list);
+  change(function () { LIFE.submitPlan(match, folder, 'cli'); });
   server.syncAll();
   console.log(id + ' is awaiting approval in the control panel. Build starts after approval.');
 }
@@ -96,10 +95,9 @@ function setStatus(id, status, note) {
     console.error('Project requests are closed by the worker after review: node .agent/tools/worker.js finish ' + id);
     process.exit(3);
   }
-  match.status = status;
-  match.result = note;
-  match.updatedAt = new Date().toISOString();
-  server.writeRequests(list);
+  change(function () {
+    if (status === 'done') { LIFE.complete(match, note, 'cli'); } else { LIFE.reject(match, note, 'cli'); }
+  });
   server.syncAll();
   console.log(id + ' marked ' + status);
 }

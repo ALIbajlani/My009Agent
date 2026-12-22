@@ -1,3 +1,7 @@
+> **Update 2026-12-22:** PHASE 01B is complete. The state machine is wired into `server.js`, `requests.js`,
+> and `worker.js` through `.agent/tools/lifecycle.js`. See `reports/PHASE-01B-REPORT.md`. The text below
+> describes the end of PHASE 01A and is kept for the record.
+
 # CURRENT_STATUS — end of PHASE 01A
 
 **Date:** 2026-12-20

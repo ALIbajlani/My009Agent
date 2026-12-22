@@ -26,6 +26,7 @@ var TASKS = require(path.join(AGENT, '.agent', 'tools', 'task-decomposer.js'));
 var DRAFT = require(path.join(AGENT, '.agent', 'tools', 'task-planner.js'));
 var SCHEDULER = require(path.join(AGENT, '.agent', 'tools', 'safe-scheduler.js'));
 var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
+var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
 var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
 var STATE = path.join(server.ROOT, '.agent', 'state');
 var REVIEW_LIMIT = 60000;
@@ -73,15 +74,36 @@ function ensureRepo(folder) {
 
 function readRequests() { return server.readRequests(); }
 
-function update(id, patch) {
-  var list = readRequests();
-  var match = list.filter(function (r) { return r.id === id; })[0];
-  if (!match) { die('No request with id ' + id, 2); }
-  Object.keys(patch).forEach(function (key) { match[key] = patch[key]; });
-  match.updatedAt = new Date().toISOString();
-  server.writeRequests(list);
+// A status change goes through the state machine (lifecycle.js). One it refuses stops the worker
+// with the machine's reason. Returns the stored record.
+function change(fn) {
+  var record;
+  try { record = fn(); } catch (err) { die(err.message, 3); }
   server.syncAll();
-  return match;
+  return record;
+}
+
+// Changes fields that are not part of the lifecycle (model, usage, task plan).
+function update(id, patch) {
+  return change(function () { return LIFE.patch(id, patch, 'worker'); });
+}
+
+function failRequest(request, executionId, message, fields) {
+  return change(function () { return LIFE.fail(request, executionId, message, fields); });
+}
+
+// What a build produced, as the state machine records it: the staged tree of the request branch.
+function treeArtifact(request, folder, executionId) {
+  git(folder, ['add', '-A']);
+  var tree = git(folder, ['write-tree']).out;
+  var base = request.baseBranch || currentBranch(folder);
+  return { executionId: executionId, strategy: 'serial', branch: request.branch || currentBranch(folder), baseBranch: base,
+    baseCommit: git(folder, ['rev-parse', base]).out, identity: { kind: 'tree', sha: tree }, treeSha: tree };
+}
+
+function commitArtifact(request, executionId) {
+  return { executionId: executionId, strategy: 'parallel', branch: request.branch, baseBranch: request.baseBranch,
+    baseCommit: request.parallelBaseCommit, identity: { kind: 'commit', sha: request.parallelCommit }, commitSha: request.parallelCommit };
 }
 
 function findRequest(id) {
@@ -269,8 +291,9 @@ function runOnce() {
   if (!request) { say('Nothing approved to build.'); return; }
 
   var folder = request.folder;
+  var executionId = LIFE.newExecutionId();
   if (!folder || !fs.existsSync(folder)) {
-    update(request.id, { status: 'failed', result: 'project folder is missing: ' + folder });
+    failRequest(request, executionId, 'project folder is missing: ' + folder);
     die('Folder missing for ' + request.id, 1);
   }
 
@@ -280,11 +303,11 @@ function runOnce() {
   var exists = git(folder, ['rev-parse', '--verify', branch]).code === 0;
   var switched = git(folder, exists ? ['checkout', '-q', branch] : ['checkout', '-q', '-b', branch]);
   if (switched.code !== 0) {
-    update(request.id, { status: 'failed', result: 'could not switch to ' + branch + ': ' + switched.err });
+    failRequest(request, executionId, 'could not switch to ' + branch + ': ' + switched.err);
     die('Branch switch failed: ' + switched.err, 1);
   }
 
-  update(request.id, { status: 'running', branch: branch, baseBranch: base });
+  request = change(function () { return LIFE.start(request, executionId, { branch: branch, baseBranch: base }); });
   monitorEvent(request.id, 'request', null, 'request.started', branch);
   say('Building ' + request.id + ' on branch ' + branch + ' (base ' + base + ')');
 
@@ -294,12 +317,12 @@ function runOnce() {
   if (request.taskPlanFile) {
     var rel = String(request.taskPlanFile).replace(/\\/g, '/');
     if (!/^[a-zA-Z0-9_./-]+\.json$/.test(rel) || rel.split('/').indexOf('..') !== -1 || path.isAbsolute(rel)) {
-      update(request.id, { status: 'failed', result: 'invalid taskPlanFile path' });
+      failRequest(request, executionId, 'invalid taskPlanFile path');
       die('Invalid taskPlanFile', 2);
     }
     var taskFile = path.resolve(folder, rel);
     if (taskFile.indexOf(path.resolve(folder) + path.sep) !== 0) {
-      update(request.id, { status: 'failed', result: 'taskPlanFile outside project' });
+      failRequest(request, executionId, 'taskPlanFile outside project');
       die('Invalid taskPlanFile', 2);
     }
     try {
@@ -308,7 +331,7 @@ function runOnce() {
       steps = TASKS.load(taskFile);
     }
     catch (err) {
-      update(request.id, { status: 'failed', result: 'invalid task plan: ' + err.message });
+      failRequest(request, executionId, 'invalid task plan: ' + err.message);
       die('Invalid task plan: ' + err.message, 2);
     }
   }
@@ -370,7 +393,7 @@ function runOnce() {
     if (run.code !== 0) {
       monitorEvent(request.id, step.id, model, 'task.failed', 'Exit code ' + run.code);
       monitorEvent(request.id, step.id, model, 'execution.failed', 'Exit code ' + run.code);
-      update(request.id, { status: 'failed', model: model, completedTasks: completed, result: 'task ' + step.id + ' exited with code ' + run.code + '. Log: ' + log });
+      failRequest(request, executionId, 'task ' + step.id + ' exited with code ' + run.code + '. Log: ' + log, { model: model, completedTasks: completed });
       die('Build failed at ' + step.id + '. Log: ' + log, 1);
     }
     monitorEvent(request.id, step.id, model, 'task.completed', 'Task completed');
@@ -379,7 +402,9 @@ function runOnce() {
     update(request.id, { model: model, completedTasks: completed.slice(), routing: choice.reason });
   }
   monitorEvent(request.id, 'request', model, 'request.built', 'Build finished');
-  update(request.id, { status: 'built', model: model, routing: choice.reason, result: 'build finished with ' + model + '. Log: ' + log });
+  change(function () {
+    return LIFE.built(request, treeArtifact(request, folder, executionId), { model: model, routing: choice.reason, result: 'build finished with ' + model + '. Log: ' + log });
+  });
   say('Built ' + request.id + '. Next: node .agent/tools/worker.js review ' + request.id);
 }
 
@@ -415,7 +440,8 @@ async function parallelBuild(id) {
   var workspace = path.join(STATE, 'parallel-workspaces', id);
   var INTEGRATION = require('./staged-parallel-integration.js');
   var ASYNC = require('./async-claude-runner.js');
-  update(id, {status:'running', branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace});
+  var executionId = LIFE.newExecutionId();
+  request = change(function () { return LIFE.start(request, executionId, {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace}); });
   try {
     var result = await INTEGRATION.run(plan, {
       repository:folder, workspace:workspace, runId:id, maxParallel:2,
@@ -440,12 +466,14 @@ async function parallelBuild(id) {
     });
     var commit = git(folder,['rev-parse','--verify',result.stagingBranch]).out;
     if (!commit || git(folder,['branch',branch,commit]).code !== 0) throw Error('Could not publish request branch');
-    update(id,{status:'built',branch:branch,baseBranch:baseBranch,parallelStaged:true,
-      parallelCommit:commit,parallelBaseCommit:baseCommit,completedTasks:result.completed,
-      result:'Parallel build staged on '+branch+'. Review required; not merged.'});
+    change(function () {
+      return LIFE.built(request, commitArtifact({branch:branch, baseBranch:baseBranch, parallelBaseCommit:baseCommit, parallelCommit:commit}, executionId),
+        {parallelStaged:true, parallelCommit:commit, parallelBaseCommit:baseCommit, completedTasks:result.completed,
+          result:'Parallel build staged on '+branch+'. Review required; not merged.'});
+    });
     say('Staged '+id+' on '+branch+'. Next: review '+id);
   } catch(err) {
-    update(id,{status:'failed',result:'Parallel build failed: '+err.message});
+    failRequest(request, executionId, 'Parallel build failed: '+err.message);
     throw err;
   }
 }
@@ -492,7 +520,11 @@ function review(id) {
   fs.writeFileSync(reviewFile(id), run.stdout, 'utf8');
   var verdict = verdictOf(run.stdout);
   monitorEvent(id, 'review', reviewModel, 'review.completed', verdict);
-  update(id, { status: 'reviewed', verdict: verdict, reviewedTree: reviewedTree, result: 'review verdict: ' + verdict });
+  var executionId = LIFE.executionOf(request);
+  var artifact = request.parallelStaged ? commitArtifact(request, executionId) : treeArtifact(request, folder, executionId);
+  // The artifact is the tree the reviewer was shown, not one changed while the review ran.
+  if (!request.parallelStaged) { artifact.identity.sha = artifact.treeSha = reviewedTree; }
+  change(function () { return LIFE.reviewed(request, artifact, verdict, { reviewedTree: reviewedTree, result: 'review verdict: ' + verdict }); });
   if (verdict === 'BLOCKER') { distill(id, run.stdout, diff); }
   say('Review of ' + id + ': ' + verdict);
 }
@@ -506,7 +538,7 @@ function finish(id) {
   var branch = request.branch || '';
   if (request.parallelStaged) {
     if (git(folder,['rev-parse',branch]).out !== request.parallelCommit) die('Parallel branch changed after review',3);
-    update(id,{status:'done',result:'Reviewed commits on '+branch+'. Not merged to base branch.'});
+    change(function () { return LIFE.finish(request, null, {result:'Reviewed commits on '+branch+'. Not merged to base branch.'}); });
     learn('finish', DISTILL.afterFinish.bind(null, request));
     say('Finished '+id+' on '+branch+'. Branch not merged.');
     return;
@@ -524,10 +556,11 @@ function finish(id) {
     var commit = git(folder, IDENTITY.concat(['commit', '-q', '-m', 'agent ' + id + ': ' + (request.name || request.kind)]));
     if (commit.code !== 0) { die('Commit failed: ' + commit.err, 1); }
   }
+  var commitSha = staged ? git(folder, ['rev-parse', 'HEAD']).out : null;
   // Return the project folder to its base branch, so it shows the released state by default.
   if (request.baseBranch) { git(folder, ['checkout', '-q', request.baseBranch]); }
   monitorEvent(id, 'request', null, 'request.done', 'Committed');
-  update(id, { status: 'done', result: 'committed on ' + branch + '. Review the branch, then merge it in git yourself.' });
+  change(function () { return LIFE.finish(request, commitSha, { result: 'committed on ' + branch + '. Review the branch, then merge it in git yourself.' }); });
   learn('finish', DISTILL.afterFinish.bind(null, request));
   say('Finished ' + id + ' on ' + branch + '. The branch is not merged.');
 }
