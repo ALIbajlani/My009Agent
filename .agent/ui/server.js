@@ -289,6 +289,22 @@ function decideRequest(id, decision) {
   return lifecycle(function () { return LIFE.decide(match, decision, 'server'); });
 }
 
+// Pause, continue, or cancel a build from the panel. The worker's own commands do the work, so
+// the panel and the command line follow the same rules.
+function controlRequest(id, action) {
+  if (['pause', 'resume', 'cancel'].indexOf(action) === -1) { throw httpError(400, 'الإجراء يجب أن يكون pause أو resume أو cancel'); }
+  if (!readRequests().some(function (r) { return r.id === id; })) { throw httpError(404, 'الطلب غير موجود'); }
+  var worker = path.join(__dirname, '..', 'tools', 'worker.js');
+  if (action === 'resume') {
+    // A build runs for a long time: it is started on its own and the panel shows its progress.
+    childProcess.spawn(process.execPath, [worker, 'resume', id], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    return;
+  }
+  var args = action === 'cancel' ? [worker, 'cancel', id, 'cancelled from the control panel'] : [worker, 'pause', id];
+  var out = childProcess.spawnSync(process.execPath, args, { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+  if (out.status !== 0) { throw httpError(409, String(out.stderr || out.stdout || 'the worker refused').trim().slice(0, 500)); }
+}
+
 // ---------- memory ----------
 // The panel is the only writer of decisions.jsonl. Each line is signed with a key in the user's
 // home folder, so a line written any other way is ignored by every reader.
@@ -843,6 +859,9 @@ function dispatch(method, p, body, res) {
   if ((m = p.match(/^\/api\/requests\/([^/]+)\/decision$/)) && method === 'POST') {
     return mutate(res, function () { decideRequest(m[1], body.decision); });
   }
+  if ((m = p.match(/^\/api\/requests\/([^/]+)\/control$/)) && method === 'POST') {
+    return mutate(res, function () { controlRequest(m[1], body.action); });
+  }
   if (method === 'POST' && p === '/api/memory/decisions') {
     return mutate(res, function () { addDecision(body); });
   }
@@ -900,7 +919,7 @@ function dispatch(method, p, body, res) {
 // upgrade to a separate OS account or a password prompt if that risk matters.
 var SESSION_TOKEN = crypto.randomBytes(16).toString('hex');
 var SESSION_COOKIE = 'agent009_session';
-var APPROVAL_PATH = /^\/api\/(memory\/|requests\/[^/]+\/decision$)/;
+var APPROVAL_PATH = /^\/api\/(memory\/|requests\/[^/]+\/(decision|control)$)/;
 
 function sameText(a, b) {
   return a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -975,6 +994,7 @@ module.exports = {
   writeRequests: writeRequests,
   decideRequest: decideRequest,
   deleteRequest: deleteRequest,
+  controlRequest: controlRequest,
   addDecision: addDecision,
   revokeDecision: revokeDecision,
   decideProposal: decideProposal,

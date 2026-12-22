@@ -129,6 +129,39 @@ test('status shows where a request is, and recover leaves a healthy state alone'
   assert.strictEqual(status.workerAlive, null);
 });
 
+test('the panel pauses and cancels a request through the worker, and refuses an unknown action', function () {
+  var w = newWorld();
+  process.env.AGENT_ROOT = w.root;
+  var serverFile = path.join(AGENT, 'ui', 'server.js');
+  delete require.cache[require.resolve(serverFile)];
+  var server = require(serverFile);
+  assert.throws(function () { server.controlRequest('req-r', 'delete-everything'); }, /pause/);
+  assert.throws(function () { server.controlRequest('req-none', 'cancel'); });
+  assert.throws(function () { server.controlRequest('req-r', 'pause'); }, /not being built/);
+  server.controlRequest('req-r', 'cancel');
+  assert.strictEqual(stored(w).status, 'cancelled');
+});
+
+test('the request card shows the criteria, the checks, the review, and the controls', function () {
+  var html = fs.readFileSync(path.join(AGENT, 'ui', 'index.html'), 'utf8');
+  var script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
+  var start = script.indexOf('function detailBlock');
+  var code = script.slice(start, script.indexOf('function viewRequests'));
+  var api = new Function('esc', code + '; return { detailBlock: detailBlock, controlButtons: controlButtons };')(function (v) {
+    return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  });
+  var card = api.detailBlock({ status: 'reviewed', plan: { version: 2 }, acceptanceCriteria: ['Shows a <title>'],
+    review: { summary: 'Fine', issues: [{ severity: 'minor', file: 'a.js', line: 3, message: 'rename' }], requirements: [{ criterion: 'Shows a <title>', status: 'met' }] },
+    executionResult: { quality: [{ name: 'taskCheck:a', status: 'PASS' }, { name: 'taskCheck', status: 'SKIPPED' }] } });
+  assert.ok(card.indexOf('Shows a &lt;title>') !== -1, 'text from a plan is escaped');
+  assert.ok(card.indexOf('a.js:3') !== -1 && card.indexOf('taskCheck:a') !== -1 && card.indexOf('SKIPPED') === -1);
+  assert.strictEqual(api.detailBlock({ status: 'pending' }), '');
+  assert.ok(api.controlButtons({ id: 'req-a', kind: 'project', status: 'approved', executionStatus: 'interrupted' }).indexOf('data-control="resume"') !== -1);
+  assert.ok(api.controlButtons({ id: 'req-a', kind: 'project', status: 'running', executionStatus: 'running' }).indexOf('data-control="pause"') !== -1);
+  assert.strictEqual(api.controlButtons({ id: 'req-a', kind: 'project', status: 'done' }), '');
+  assert.strictEqual(api.controlButtons({ id: 'req-a', kind: 'skill', status: 'approved' }), '');
+});
+
 var failures = 0;
 tests.forEach(function (t) {
   try { t.fn(); console.log('PASS  ' + t.name); }

@@ -368,3 +368,9 @@ button.btn-fresh:hover:not(:disabled), button.btn-behind:hover:not(:disabled), b
 @media (max-width: 560px) {
   .map-stats { grid-template-columns: 1fr; }
 }
+
+/* What a build and its review recorded, inside a request card. */
+.detail { margin-block-start: 10px; padding-block-start: 10px; border-block-start: 1px solid var(--line); display: grid; gap: 8px; }
+.detail-list { margin: 4px 0 0; padding-inline-start: 20px; }
+.detail-list li { margin-block: 2px; }
+.detail-text { margin: 4px 0 0; white-space: pre-wrap; }

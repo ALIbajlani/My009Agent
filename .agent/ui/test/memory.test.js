@@ -265,6 +265,7 @@ test('the panel refuses approvals that do not come from the opened session', asy
     var body = { rule: 'Write tests before code', scope: { kind: 'any' } };
     assert.strictEqual((await request('POST', '/api/memory/decisions', body)).status, 403);
     assert.strictEqual((await request('POST', '/api/requests/req-p/decision', { decision: 'approve' })).status, 403);
+    assert.strictEqual((await request('POST', '/api/requests/req-p/control', { action: 'cancel' })).status, 403);
     assert.strictEqual((await request('GET', '/?k=wrong')).status, 403);
     var opened = await request('GET', '/?k=' + token);
     var cookie = String((opened.headers['set-cookie'] || [])[0]).split(';')[0];

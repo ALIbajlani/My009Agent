@@ -22,7 +22,7 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 53% (8 of 15 implementation milestones: PHASE 01A to 01F, 02, 03)
+Overall V2: 53% (8 of 15 implementation milestones: PHASE 01A to 01F, 02, 03; PHASE 04 skipped by the user; a first slice of PHASE 08 is done and not counted)
 Current: PHASE 03 - COMPLETED (dead builds are found; pause, resume, cancel, status), awaiting human approval of PHASE 04
 ```
 
@@ -167,9 +167,17 @@ Notes:
 - Smaller than the plan: no separate checkpoint/recovery/journal modules (D-052). Report: `development/reports/PHASE-03-REPORT.md`.
 - Status: COMPLETED.
 
+### PHASE 08 — Control panel, first slice (2026-12-22)
+- PHASE 04 (core refactoring) was skipped at the user's choice: it changes no behaviour.
+- Each request card shows the plan version, the acceptance criteria with the reviewer's answer, the quality checks, the review summary and issues, and why a build stopped.
+- Pause, resume and cancel buttons: `POST /api/requests/<id>/control`, session cookie required, runs the worker's own commands.
+- Two new cases in `.agent/ui/test/recovery.test.js` (6 in all); one more assertion in `memory.test.js`.
+- Not done from the plan's PHASE 08: timeline, cost view, diff view, doctor view. Report: `development/reports/PHASE-08-REPORT.md`.
+- Status: PARTIAL.
+
 ## Next phase (not started)
 
-PHASE 04 — Core Refactoring. It needs its own approval.
+PHASE 05 — Quality engine and profiles. It needs its own approval.
 
 Record of the PHASE 02 decision: ADR-OPEN-02 was decided by the owner on 2026-12-22: use the newest Node, for this
 application only. `node-agent009.cmd` points to Node v24.18.0 (already installed by nvm), which has

@@ -329,6 +329,7 @@ Rules the tools enforce:
 - `worker.js recover` marks a build whose worker died as interrupted. `run-once` does this first, and never restarts such a build on its own.
 - `worker.js resume <id>` continues a paused or interrupted build after the tasks that are completed.
 - `worker.js pause <id>` stops a running build after the task it is on. `worker.js cancel <id> "<reason>"` cancels a request; its branch is kept.
+- The control panel has the same three controls on each request card (pause, continue, cancel), and shows the acceptance criteria, quality checks and review result there. They need the session link, like approving a plan.
 
 ### Running without an open session
 

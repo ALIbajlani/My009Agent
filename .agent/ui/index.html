@@ -404,6 +404,61 @@ function projectsBlock() {
     }).join('') + '<hr style="border:0;border-top:1px solid var(--line);margin:18px 0">';
 }
 
+// What the build and the review recorded for a request: plan version, acceptance criteria with
+// the reviewer's answer, quality checks, review findings, and why a build stopped.
+function detailBlock(r) {
+  var parts = [];
+  var answers = {};
+  ((r.review && r.review.requirements) || []).forEach(function (q) { answers[q.criterion] = q; });
+  var answerLabel = { met: 'محقَّق', not_met: 'غير محقَّق', unclear: 'غير واضح' };
+  if (r.plan && r.plan.version) { parts.push('<div class="muted">إصدار الخطة: ' + esc(r.plan.version) + '</div>'); }
+  if (r.acceptanceCriteria && r.acceptanceCriteria.length) {
+    parts.push('<div><b>معايير القبول</b><ul class="detail-list">' + r.acceptanceCriteria.map(function (c) {
+      var a = answers[c];
+      return '<li>' + esc(c) + (a ? ' <span class="badge' + (a.status === 'met' ? '' : ' warn') + '">' + esc(answerLabel[a.status] || a.status) + '</span>' +
+        (a.note ? ' <span class="muted">' + esc(a.note) + '</span>' : '') : '') + '</li>';
+    }).join('') + '</ul></div>');
+  }
+  var checks = ((r.executionResult && r.executionResult.quality) || []).filter(function (q) { return q.status !== 'SKIPPED'; });
+  if (checks.length) {
+    var checkLabel = { PASS: 'نجح', FAIL: 'فشل', ERROR: 'خطأ', NOT_APPLICABLE: 'لا ينطبق' };
+    parts.push('<div><b>فحوص الجودة</b><ul class="detail-list">' + checks.map(function (q) {
+      return '<li><code>' + esc(q.name) + '</code> <span class="badge' + (q.status === 'PASS' ? '' : ' warn') + '">' + esc(checkLabel[q.status] || q.status) + '</span></li>';
+    }).join('') + '</ul></div>');
+  }
+  if (r.review && (r.review.summary || r.review.error || (r.review.issues || []).length)) {
+    var severity = { blocker: 'حاجبة', major: 'مهمة', minor: 'بسيطة' };
+    parts.push('<div><b>المراجعة</b>' +
+      (r.review.summary ? '<p class="detail-text">' + esc(r.review.summary) + '</p>' : '') +
+      (r.review.error ? '<p class="detail-text">تعذّرت قراءة المراجعة: ' + esc(r.review.error) + '</p>' : '') +
+      ((r.review.issues || []).length ? '<ul class="detail-list">' + r.review.issues.map(function (i) {
+        return '<li><span class="badge warn">' + esc(severity[i.severity] || i.severity) + '</span> ' +
+          (i.file ? '<code>' + esc(i.file) + (i.line ? ':' + esc(i.line) : '') + '</code> ' : '') + esc(i.message) + '</li>';
+      }).join('') + '</ul>' : '') + '</div>');
+  }
+  if (r.executionStatus === 'interrupted' && r.interruptionEvidence) {
+    parts.push('<div class="muted">سبب الانقطاع: ' + esc(r.interruptionEvidence.detail || r.interruptionEvidence.reason) + '</div>');
+  }
+  if ((r.completedTasks || []).length && r.status !== 'done') {
+    parts.push('<div class="muted">المهام المنجزة: <code>' + esc(r.completedTasks.join(', ')) + '</code></div>');
+  }
+  return parts.length ? '<div class="detail">' + parts.join('') + '</div>' : '';
+}
+
+// Pause, continue and cancel, for a request that is approved or being built.
+function controlButtons(r) {
+  var halted = r.executionStatus === 'paused' || r.executionStatus === 'interrupted';
+  var live = r.status === 'approved' || r.status === 'running' || halted;
+  if (!live || (r.kind !== 'project' && r.kind !== 'update')) { return ''; }
+  function button(action, label, cls) {
+    return '<button' + (cls ? ' class="' + cls + '"' : '') + ' data-act="req-control" data-control="' + action + '" data-id="' + esc(r.id) + '">' + label + '</button>';
+  }
+  return '<div class="row" style="margin-top:12px"><span class="spacer"></span>' +
+    (r.executionStatus === 'running' ? button('pause', 'إيقاف مؤقت بعد المهمة الجارية') : '') +
+    (halted ? button('resume', 'استكمال البناء', 'primary') : '') +
+    button('cancel', 'إلغاء الطلب', 'danger') + '</div>';
+}
+
 function viewRequests() {
   var kinds = (S.requestKinds || []).map(function (k) {
     return '<option value="' + esc(k) + '">' + esc(KIND_LABELS[k] || k) + '</option>';
@@ -411,8 +466,10 @@ function viewRequests() {
   var list = S.requests.slice().reverse().map(function (r) {
     var statusLabel = {
       pending: 'جديد', awaiting_approval: 'بانتظار موافقتك', approved: 'موافق عليه', running: 'قيد البناء',
-      built: 'تم البناء، بانتظار المراجعة', reviewed: 'تمت المراجعة', done: 'مُنفَّذ', rejected: 'مرفوض', failed: 'فشل'
+      built: 'تم البناء، بانتظار المراجعة', reviewed: 'تمت المراجعة', done: 'مُنفَّذ', rejected: 'مرفوض', failed: 'فشل', cancelled: 'ملغى'
     }[r.status] || r.status;
+    if (r.executionStatus === 'paused') { statusLabel = 'متوقف مؤقتاً'; }
+    if (r.executionStatus === 'interrupted') { statusLabel = 'انقطع البناء'; }
     return '<div class="card" style="margin-bottom:10px"><div class="row">' +
       '<span class="badge">' + esc(KIND_LABELS[r.kind] || r.kind) + '</span>' +
       (r.name ? '<code>' + esc(r.name) + '</code>' : '') +
@@ -426,6 +483,7 @@ function viewRequests() {
         '<button class="danger" data-act="req-reject" data-id="' + esc(r.id) + '">رفض</button>' +
         '<button class="primary" data-act="req-approve" data-id="' + esc(r.id) + '">موافقة وبدء البناء</button></div>' : '') +
       (r.result ? '<div class="muted" style="margin-top:6px">النتيجة: ' + esc(r.result) + '</div>' : '') +
+      detailBlock(r) + controlButtons(r) +
       usageLine(r.usage) + '</div>';
   }).join('');
   var planBlock = planView ?
@@ -739,6 +797,11 @@ function act(name, el) {
       return;
     case 'request-create':
       requestFrom($('#req-kind').value, $('#req-text').value, 'تم إرسال الطلب');
+      return;
+    case 'req-control':
+      if (el.dataset.control === 'cancel' && !window.confirm('إلغاء هذا الطلب؟ فرع العمل وملفاته تبقى في git.')) { return; }
+      change('POST', '/api/requests/' + encodeURIComponent(el.dataset.id) + '/control', { action: el.dataset.control },
+        { pause: 'طُلب الإيقاف: يتوقف العامل بعد المهمة الجارية', resume: 'بدأ استكمال البناء', cancel: 'تم إلغاء الطلب' }[el.dataset.control]);
       return;
     case 'request-cancel':
       change('DELETE', '/api/requests/' + encodeURIComponent(el.dataset.id), null, 'تم إلغاء الطلب');
