@@ -56,5 +56,17 @@ if (process.env.FAKE_FAIL_MODEL && process.env.FAKE_FAIL_MODEL === model) {
   process.exit(1);
 }
 
+if (process.env.FAKE_FAIL_ALL) {
+  console.error('fake failure for every model');
+  process.exit(1);
+}
+
+// A parallel subtask may change only the files it declares, so write exactly those.
+var declared = prompt.match(/^Affected files: (.+)$/m);
+if (declared) {
+  declared[1].split(', ').forEach(function (name) { fs.writeFileSync(name, 'built by fake claude with ' + model + '\n', 'utf8'); });
+  finish('fake claude ran');
+}
+
 fs.writeFileSync('built.txt', 'built by fake claude\n', 'utf8');
 finish('fake claude ran');

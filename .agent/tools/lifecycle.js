@@ -113,11 +113,11 @@ function start(request, executionId, fields) {
     plan: { contentHash: approvedHash }, planCurrentHash: planHash(request), patch: fields || {} });
 }
 
-function fail(request, executionId, message, fields) {
+// `error` follows the error contract (see core/execution/policy.js failure()).
+function fail(request, executionId, error, fields) {
   var extra = fields || {};
-  extra.result = message;
-  return apply(request.id, 'worker', withPlan(request, { action: 'fail', executionId: executionId, patch: extra,
-    error: { code: 'WORKSPACE_ERROR', message: String(message).slice(0, 1900), phase: 'build', category: null, recoverable: true, details: {} } }));
+  extra.result = error.message;
+  return apply(request.id, 'worker', withPlan(request, { action: 'fail', executionId: executionId, patch: extra, error: error }));
 }
 
 function built(request, artifact, fields) {

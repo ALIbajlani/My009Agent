@@ -27,9 +27,10 @@ var DRAFT = require(path.join(AGENT, '.agent', 'tools', 'task-planner.js'));
 var SCHEDULER = require(path.join(AGENT, '.agent', 'tools', 'safe-scheduler.js'));
 var MEMORY = require(path.join(AGENT, '.agent', 'tools', 'memory.js'));
 var LIFE = require(path.join(AGENT, '.agent', 'tools', 'lifecycle.js'));
+var POLICY = require(path.join(AGENT, '.agent', 'core', 'execution', 'policy.js'));
 var DISTILL = require(path.join(AGENT, '.agent', 'tools', 'memory-distiller.js'));
 var STATE = path.join(server.ROOT, '.agent', 'state');
-var REVIEW_LIMIT = 60000;
+var REVIEW_LIMIT = POLICY.LIMITS.reviewLimit;
 // Fixed rules, sent as an appended system prompt so they sit in the cached prefix. The message
 // carries only the task, which is the part that changes from run to run.
 var BUILD_RULES_FILE = path.join(AGENT, '.agent', 'prompts', 'build-rules.md');
@@ -88,8 +89,55 @@ function update(id, patch) {
   return change(function () { return LIFE.patch(id, patch, 'worker'); });
 }
 
-function failRequest(request, executionId, message, fields) {
-  return change(function () { return LIFE.fail(request, executionId, message, fields); });
+// The normalized result of a build attempt, the same shape for the serial and the parallel path.
+// ctx: { strategy, startedAt, tasks, quality, workspace }.
+function buildResult(request, executionId, status, artifact, error, ctx) {
+  var c = ctx || {};
+  return POLICY.executionResult({ requestId: request.id, executionId: executionId, strategy: c.strategy || 'serial',
+    planId: request.plan && request.plan.planId, status: status, artifact: artifact, error: error, tasks: c.tasks,
+    quality: c.quality, startedAt: c.startedAt || new Date().toISOString(), workspace: c.workspace });
+}
+
+function failRequest(request, executionId, message, fields, ctx) {
+  var error = POLICY.failure(message);
+  var extra = fields || {};
+  extra.executionResult = buildResult(request, executionId, 'failed', null, error, ctx);
+  return change(function () { return LIFE.fail(request, executionId, error, extra); });
+}
+
+// Removes what a parallel build made in git: the task worktrees, the staging worktree, and their
+// branches. The request branch agent/<id> is not touched. Never throws: problems are returned.
+function cleanParallelWorkspace(folder, workspace, runId, tasks) {
+  var WT = require('./isolated-worktree-manager.js');
+  var warnings = [];
+  var items = tasks.map(function (t) { return { dir: path.join(workspace, 'task-' + t.id), branch: 'agent009/' + runId + '-' + t.id }; })
+    .concat([{ dir: path.join(workspace, 'staging'), branch: 'agent009/stage-' + runId }]);
+  items.forEach(function (item) {
+    if (fs.existsSync(item.dir)) {
+      try { WT.remove(folder, item.dir, item.branch); } catch (err) {
+        // A failed task leaves uncommitted work, which the manager refuses to remove. Its log is kept.
+        var forced = git(folder, ['worktree', 'remove', '--force', '--', item.dir]);
+        if (forced.code !== 0) { warnings.push('worktree not removed: ' + item.dir + ' (' + forced.err + ')'); }
+      }
+    }
+    if (git(folder, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + item.branch]).code === 0 &&
+        git(folder, ['branch', '-D', item.branch]).code !== 0) {
+      warnings.push('branch not removed: ' + item.branch);
+    }
+  });
+  git(folder, ['worktree', 'prune']);
+  try { if (fs.existsSync(workspace)) { fs.rmdirSync(workspace); } } catch (err) { warnings.push('workspace folder not removed: ' + workspace); }
+  var out = { ref: workspace, cleaned: warnings.length === 0 };
+  if (warnings.length) { out.cleanupWarning = warnings.join('; '); }
+  monitorEvent(runId, 'request', null, 'workspace.cleaned', out.cleanupWarning || 'Parallel workspace removed');
+  return out;
+}
+
+// The parallel runner starts claude without a shell. CLAUDE_BIN_PREFIX (a JSON list) gives leading
+// arguments, for a claude that is started as "node <script>".
+function asyncClaudeOptions(options) {
+  if (process.env.CLAUDE_BIN_PREFIX) { options.binArgsPrefix = JSON.parse(process.env.CLAUDE_BIN_PREFIX); }
+  return options;
 }
 
 // What a build produced, as the state machine records it: the staged tree of the request branch.
@@ -185,16 +233,6 @@ function buildTask(request, folder) {
     isUpdate ? 'The update the user asked for:' : 'The brief from the user:',
     request.text
   ].join('\n');
-}
-
-// The rules the user approved that fit this step. They go in the message, not in the rules file,
-// so the cached prefix stays the same.
-function rulesFor(request, folder, step) {
-  try {
-    var files = step.affectedFiles || [];
-    var block = MEMORY.rulesBlock(MEMORY.activeRules({ kinds: [request.kind], projects: [folder], files: files, filesUnknown: !files.length }));
-    return block ? '\n\n' + block : '';
-  } catch (err) { return ''; }
 }
 
 // Learning never blocks the workflow: a failure here is reported and the work goes on.
@@ -308,6 +346,7 @@ function runOnce() {
   }
 
   request = change(function () { return LIFE.start(request, executionId, { branch: branch, baseBranch: base }); });
+  var ctx = { strategy: 'serial', startedAt: new Date().toISOString(), tasks: [], quality: [] };
   monitorEvent(request.id, 'request', null, 'request.started', branch);
   say('Building ' + request.id + ' on branch ' + branch + ' (base ' + base + ')');
 
@@ -317,12 +356,12 @@ function runOnce() {
   if (request.taskPlanFile) {
     var rel = String(request.taskPlanFile).replace(/\\/g, '/');
     if (!/^[a-zA-Z0-9_./-]+\.json$/.test(rel) || rel.split('/').indexOf('..') !== -1 || path.isAbsolute(rel)) {
-      failRequest(request, executionId, 'invalid taskPlanFile path');
+      failRequest(request, executionId, 'invalid taskPlanFile path', null, ctx);
       die('Invalid taskPlanFile', 2);
     }
     var taskFile = path.resolve(folder, rel);
     if (taskFile.indexOf(path.resolve(folder) + path.sep) !== 0) {
-      failRequest(request, executionId, 'taskPlanFile outside project');
+      failRequest(request, executionId, 'taskPlanFile outside project', null, ctx);
       die('Invalid taskPlanFile', 2);
     }
     try {
@@ -331,7 +370,7 @@ function runOnce() {
       steps = TASKS.load(taskFile);
     }
     catch (err) {
-      failRequest(request, executionId, 'invalid task plan: ' + err.message);
+      failRequest(request, executionId, 'invalid task plan: ' + err.message, null, ctx);
       die('Invalid task plan: ' + err.message, 2);
     }
   }
@@ -347,21 +386,26 @@ function runOnce() {
     model = choice.model;
     var prompt = steps ? [
       'This is an approved subtask of request ' + request.id + '. Not a new request.',
-      'Follow the approved project plan: ' + (request.kind === 'update' ? 'UPDATES/' + request.id + '.md' : 'PLAN.md'),
+      POLICY.planReference(request),
       'Subtask ' + (si + 1) + '/' + allSteps.length + ': ' + step.id,
       'Completed prerequisite tasks: ' + (step.dependsOn || []).join(', '),
       'Implement ONLY this subtask. Preserve previous completed changes. Do not commit, merge, or push.',
       'Task: ' + step.text
     ].join('\n') : buildTask(request, folder);
-    prompt += rulesFor(request, folder, step);
+    prompt += POLICY.memoryBlock(request, folder, step);
     log = path.join(STATE, 'runs', request.id + (steps ? '-' + step.id : '') + '.log');
     monitorEvent(request.id, step.id, model, 'task.started', step.text);
     monitorEvent(request.id, step.id, model, 'execution.started', 'Sequential worker execution');
     run = runClaude(prompt, folder, log, model, BUILD_RULES_FILE);
     recordUsage(request.id, steps ? 'task:' + step.id : 'build', model, run.usage);
-    if (run.code !== 0 && model !== ROUTE.escalate(model)) {
-      say('Attempt with ' + model + ' failed. Retrying with ' + ROUTE.escalate(model) + '.');
-      model = ROUTE.escalate(model);
+    var entry = { taskId: step.id, status: 'running', attempts: 1, model: model, usageRefs: [steps ? 'task:' + step.id : 'build'] };
+    ctx.tasks.push(entry);
+    var retry = run.code !== 0 ? POLICY.retryModel(model, entry.attempts) : null;
+    if (retry) {
+      say('Attempt with ' + model + ' failed. Retrying with ' + retry + '.');
+      model = retry;
+      entry.attempts++;
+      entry.usageRefs.push(steps ? 'task-retry:' + step.id : 'build-retry');
       monitorEvent(request.id, step.id, model, 'task.retry', 'Build attempt failed; escalating');
       log = path.join(STATE, 'runs', request.id + (steps ? '-' + step.id : '') + '-retry.log');
       run = runClaude(prompt, folder, log, model, BUILD_RULES_FILE);
@@ -382,6 +426,8 @@ function runOnce() {
           var repairLog = path.join(STATE, 'runs', request.id + '-' + step.id + '-repair.log');
           run = runClaude(repairPrompt, folder, repairLog, model, BUILD_RULES_FILE);
           recordUsage(request.id, 'task-repair:' + step.id, model, run.usage);
+          entry.attempts++;
+          entry.usageRefs.push('task-repair:' + step.id);
           if (run.code === 0) {
             check = taskCheck(folder, request);
             fs.writeFileSync(checkLog, check.output || '', 'utf8');
@@ -389,11 +435,14 @@ function runOnce() {
         }
         if (run.code === 0 && check.code !== 0) { run.code = check.code; }
       }
+      ctx.quality.push({ name: 'taskCheck:' + step.id, status: check.code === 0 ? 'PASS' : 'FAIL', exitCode: check.code, logPath: checkLog });
     }
+    entry.model = model;
+    entry.status = run.code === 0 ? 'completed' : 'failed';
     if (run.code !== 0) {
       monitorEvent(request.id, step.id, model, 'task.failed', 'Exit code ' + run.code);
       monitorEvent(request.id, step.id, model, 'execution.failed', 'Exit code ' + run.code);
-      failRequest(request, executionId, 'task ' + step.id + ' exited with code ' + run.code + '. Log: ' + log, { model: model, completedTasks: completed });
+      failRequest(request, executionId, 'task ' + step.id + ' exited with code ' + run.code + '. Log: ' + log, { model: model, completedTasks: completed }, ctx);
       die('Build failed at ' + step.id + '. Log: ' + log, 1);
     }
     monitorEvent(request.id, step.id, model, 'task.completed', 'Task completed');
@@ -403,7 +452,9 @@ function runOnce() {
   }
   monitorEvent(request.id, 'request', model, 'request.built', 'Build finished');
   change(function () {
-    return LIFE.built(request, treeArtifact(request, folder, executionId), { model: model, routing: choice.reason, result: 'build finished with ' + model + '. Log: ' + log });
+    var artifact = treeArtifact(request, folder, executionId);
+    return LIFE.built(request, artifact, { model: model, routing: choice.reason, result: 'build finished with ' + model + '. Log: ' + log,
+      executionResult: buildResult(request, executionId, 'built', artifact, null, ctx) });
   });
   say('Built ' + request.id + '. Next: node .agent/tools/worker.js review ' + request.id);
 }
@@ -442,40 +493,66 @@ async function parallelBuild(id) {
   var ASYNC = require('./async-claude-runner.js');
   var executionId = LIFE.newExecutionId();
   request = change(function () { return LIFE.start(request, executionId, {branch:branch, baseBranch:baseBranch, parallelWorkspace:workspace}); });
+  var ctx = { strategy: 'parallel', startedAt: new Date().toISOString(), tasks: [] };
+  var result = null;
+  var failure = null;
+  var commit = '';
   try {
-    var result = await INTEGRATION.run(plan, {
-      repository:folder, workspace:workspace, runId:id, maxParallel:2,
+    result = await INTEGRATION.run(plan, {
+      repository:folder, workspace:workspace, runId:id, maxParallel:POLICY.LIMITS.maxParallel,
       execute:async function(task, dir) {
-        var choice = ROUTE.route({kind:'build', text:task.text, affectedFiles:task.affectedFiles});
+        var model = ROUTE.route({kind:'build', text:task.text, affectedFiles:task.affectedFiles}).model;
+        // The same plan line and approved rules as a serial subtask.
         var prompt = [
           'Approved subtask of request '+id+'.',
+          POLICY.planReference(request),
           'Implement ONLY this task, changing ONLY the declared affected files.',
           'Do not commit, merge, push, or modify files outside this worktree.',
           'Affected files: '+task.affectedFiles.join(', '),
           'Task: '+task.text
-        ].join('\n');
-        var log = path.join(STATE,'runs',id+'-'+task.id+'-parallel.log');
-        monitorEvent(id,task.id,choice.model,'task.started','Parallel isolated worktree');
-        var run = await ASYNC.run({cwd:dir, rulesFile:BUILD_RULES_FILE, logFile:log, model:choice.model, prompt:prompt});
-        var parsed = parseResult(run.stdout || '');
-        recordUsage(id,'parallel:'+task.id,choice.model,parsed.usage);
-        if (parsed.isError) run.code = 1;
-        monitorEvent(id,task.id,choice.model,run.code === 0 ? 'task.completed':'task.failed','Exit '+run.code);
+        ].join('\n') + POLICY.memoryBlock(request, folder, task);
+        var entry = { taskId: task.id, status: 'running', attempts: 0, model: model, usageRefs: [] };
+        ctx.tasks.push(entry);
+        var run = null;
+        // One retry with the next stronger model, as in the serial build.
+        while (model) {
+          entry.attempts++;
+          entry.model = model;
+          var suffix = entry.attempts > 1 ? '-retry' : '';
+          monitorEvent(id,task.id,model,suffix ? 'task.retry' : 'task.started','Parallel isolated worktree');
+          try {
+            run = await ASYNC.run(asyncClaudeOptions({cwd:dir, rulesFile:BUILD_RULES_FILE, model:model, prompt:prompt,
+              logFile:path.join(STATE,'runs',id+'-'+task.id+'-parallel'+suffix+'.log'), timeoutMs:POLICY.LIMITS.runTimeoutMs}));
+          } catch (err) { run = {code:1, stdout:'', stderr:err.message}; }
+          var parsed = parseResult(run.stdout || '');
+          recordUsage(id,'parallel'+suffix+':'+task.id,model,parsed.usage);
+          entry.usageRefs.push('parallel'+suffix+':'+task.id);
+          if (parsed.isError) run.code = 1;
+          model = run.code === 0 ? null : POLICY.retryModel(model, entry.attempts);
+        }
+        entry.status = run.code === 0 ? 'completed' : 'failed';
+        monitorEvent(id,task.id,entry.model,run.code === 0 ? 'task.completed':'task.failed','Exit '+run.code);
         return run;
       }
     });
-    var commit = git(folder,['rev-parse','--verify',result.stagingBranch]).out;
+    commit = git(folder,['rev-parse','--verify',result.stagingBranch]).out;
     if (!commit || git(folder,['branch',branch,commit]).code !== 0) throw Error('Could not publish request branch');
-    change(function () {
-      return LIFE.built(request, commitArtifact({branch:branch, baseBranch:baseBranch, parallelBaseCommit:baseCommit, parallelCommit:commit}, executionId),
-        {parallelStaged:true, parallelCommit:commit, parallelBaseCommit:baseCommit, completedTasks:result.completed,
-          result:'Parallel build staged on '+branch+'. Review required; not merged.'});
-    });
-    say('Staged '+id+' on '+branch+'. Next: review '+id);
-  } catch(err) {
-    failRequest(request, executionId, 'Parallel build failed: '+err.message);
-    throw err;
+  } catch(err) { failure = err; }
+
+  // Success or failure, the worktrees and the staging branch are removed. agent/<id> stays.
+  ctx.workspace = cleanParallelWorkspace(folder, workspace, id, tasks);
+  if (failure) {
+    failRequest(request, executionId, 'Parallel build failed: '+failure.message, null, ctx);
+    throw failure;
   }
+  change(function () {
+    var artifact = commitArtifact({branch:branch, baseBranch:baseBranch, parallelBaseCommit:baseCommit, parallelCommit:commit}, executionId);
+    return LIFE.built(request, artifact,
+      {parallelStaged:true, parallelCommit:commit, parallelBaseCommit:baseCommit, completedTasks:result.completed,
+        result:'Parallel build staged on '+branch+'. Review required; not merged.',
+        executionResult: buildResult(request, executionId, 'built', artifact, null, ctx)});
+  });
+  say('Staged '+id+' on '+branch+'. Next: review '+id);
 }
 
 function review(id) {
@@ -581,8 +658,12 @@ if (require.main === module) {
 
     console.log(JSON.stringify({
       version: '1.5',
-      parallelExecutionEnabled: false,
+      parallelExecutionEnabled: Number(process.versions.node.split('.')[0]) >= 18,
       parallelCommandAvailable: true,
+      nodeVersion: process.version,
+      sharesPlanAndMemoryRules: true,
+      retriesWithStrongerModel: POLICY.LIMITS.escalationRetries,
+      cleansWorkspace: true,
       stagedIntegrationAvailable: typeof integration.run === 'function',
       asyncClaudeAvailable: typeof asyncRunner.run === 'function',
       worktreeGuardAvailable: typeof guard.check === 'function',

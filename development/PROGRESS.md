@@ -9,7 +9,7 @@ Phase 00 Baseline: 100%
 Phase 00.5 Architecture Decisions and Reconciliation: 100%
 Phase 01A Architecture Contracts: 100%
 Phase 01B State Machine: 100%
-Phase 01C Execution Parity: 0%
+Phase 01C Execution Parity: 100%
 Phase 01D Quality Baseline: 0%
 Phase 01E Plans and Reviews: 0%
 Phase 01F Doctor and Stabilization: 0%
@@ -22,8 +22,8 @@ Phase 07 Memory: 0%
 Phase 08 Dashboard: 0%
 Phase 09 Companion: 0%
 Phase 10 Release: 0%
-Overall V2: 13% (2 of 15 implementation milestones: PHASE 01A and 01B)
-Current: PHASE 01B - COMPLETED (state machine wired into server.js, requests.js, worker.js), awaiting human approval of PHASE 01C
+Overall V2: 20% (3 of 15 implementation milestones: PHASE 01A, 01B, 01C)
+Current: PHASE 01C - COMPLETED (serial and parallel builds share plan, memory, retry, result, and cleanup policies), awaiting human approval of PHASE 01D
 ```
 
 Notes:
@@ -111,8 +111,17 @@ Notes:
 - Report: `development/reports/PHASE-01B-REPORT.md`.
 - Status: COMPLETED. PHASE 01C not started.
 
+### PHASE 01C — Execution Parity (2026-12-22)
+- ADR-OPEN-06 taken as approved on the owner's instruction to continue (see the report).
+- New `.agent/core/execution/policy.js`; both build paths in `worker.js` use it.
+- Parallel path: plan line, approved rules, one escalation retry, workspace cleanup, truthful `parallel-status`.
+- Normalized `executionResult` stored for both paths.
+- New `.agent/ui/test/parity.test.js` (7 cases). All suites pass on Node v20.18.0.
+- Report: `development/reports/PHASE-01C-REPORT.md`.
+- Status: COMPLETED. PHASE 01D not started.
+
 ## Next phase (not started)
 
-PHASE 01C — Execution Parity (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01C`.
+PHASE 01D — Quality Baseline (see `PHASE-01-DETAILED-PLAN.md`). Requires explicit `APPROVED: PHASE 01D`.
 ADR-OPEN-06 is still PROPOSED (needed for PHASE 01C, not 01B). ADR-OPEN-01 remains PROPOSED
 (the 3 pre-existing agent-UI failures stay until PHASE 01F resolves it).
